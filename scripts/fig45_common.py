@@ -19,6 +19,9 @@ DMN_RES = DMN / 'res'
 NEW_STACK = Path.home() / 'Downloads/concat_cvTrue.npy'
 OUT_ROOT = DMN_RES / 'fig45'
 PAPER_FIGS = DMN.parent / 'manifold' / 'paper_figs'
+# Every Figure 4.5 figure (pages, versions, supporting and per-stage plots) lives here
+# (user, 11-08); cluster jobs still write stage plots / compare next to their data.
+PAPER_FIG45 = PAPER_FIGS / 'fig45'
 CLUSTERS_TABLE = DMN.parent / 'bwm_tables' / 'clusters.pqt'
 # Built locally from NEW_STACK (not on ORCD); git-tracked so jobs read it from the repo.
 TYPES_DIR = Path(__file__).resolve().parents[1] / 'data' / 'fig45'
@@ -126,6 +129,14 @@ def normalized_distance(d, pair):
     dist = np.sqrt(d['distance'][key] / T_BIN / n)
     ctrl = np.sqrt(d['distance_controls'][key] / T_BIN / n)
     return dist, ctrl
+
+
+def fig_dir(out):
+    """Figure folder of a sensitivity run: ``sensitivity_standard*`` ->
+    ``paper_figs/fig45/res_standard*``; the published run -> ``published_run``."""
+    name = Path(out).name
+    return PAPER_FIG45 / (name.replace('sensitivity_standard', 'res_standard')
+                          if name.startswith('sensitivity_standard') else 'published_run')
 
 
 def savefig_svg_png(fig, path_no_ext, dpi=150):

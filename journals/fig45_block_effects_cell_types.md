@@ -779,3 +779,277 @@ Figures: `sensitivity_standard_cmsel/choice_selected/{choice,prior}_Csel_vs_Msel
 - Selection: `select-rm --s-test S_stim_cb` → `select_rm_S150cb/`. S = BH q ≤ 0.01 on S_stim_cb minus the onset confound; no early-choice cut, since choice is held fixed. C / M unchanged; default `select-rm` output reproduced (lists identical).
 - Figure: `fig45-rm --s-test S_stim_cb` draws a separate variant in `select_rm_S150cb/fig45/`, with the S_stim_cb curve in panel b. Panel a needs `fig45_panel_a.py --rm-select <stageRM>/select_rm_S150cb` first.
 - Submit (not yet sent): `ONLY_STAGE=RS N_SHARDS_B=20`, `mit_preemptable`, same OUT as RM. Dry run with stubbed sbatch: 20 shards and 1 stack job.
+
+## 2026-11-06 — stage RS results: S from stim sensitivity within choice × act prior
+
+**Run.** Stage RS ran on ORCD (`mit_preemptable`, nrand 2000) into the RM OUT; copied to alyx `dmn/res/sensitivity_standard_rm100/stageRS/`. All 20 shards are complete: each done list equals its expected insertions (9,389 shard × insertion entries), with no duplicates or failures. The save-race fix held (per-shard cells files, 9,389).
+
+**Selection (`select-rm --s-test S_stim_cb`, BH q ≤ 0.01, late_mean).** C (41) and M (16) are unchanged.
+
+| | old S (S_stim, 80 ms) | new S (S_stim_cb, 150 ms) |
+|---|---|---|
+| clusters | 16 | 39 |
+| cells | 9,709 | 20,388 |
+| also M | 3 | 14 of 16 (18, 21, 22, 37, 39–42, 56, 57, 82, 83, 85, 86) |
+| also C | 8 | 18 |
+| S only | 5 | 7 (5, 26, 27, 68, 70, 75, 97) |
+
+- 49 clusters pass before the cuts; the onset confound removes 10 (11–14, 28, 29, 55, 78, 79, 91). The early-choice cut is off for this test, so 4, 33 and 42 come back.
+- Lost from the old S: 8, 25, 30 and 58, all weak.
+- Prior: 35 of 39 are prior-significant in some window. The exceptions are 5, 68, 75 and 92.
+
+**Timing (first run of 3 bins with per-bin p ≤ 0.01; medians).**
+
+| | first significant | peak excess |
+|---|---|---|
+| new S that are also M (11) | 105 ms | 147 ms (window end) |
+| new S, not M (16) | 76 ms | 126 ms |
+| old and new S, not M (9) | 59 ms | 120 ms |
+| core old S (5, 26, 27) | 5–16 ms | 11–59 ms |
+
+- In panel b the S curve rises steadily to 150 ms, with no early stimulus transient.
+- **Reading:** with choice fixed, stim L vs R is also correct vs error. The error side is mostly low contrast and has different reaction times and movements, and many trials move before 150 ms. The late rise in M clusters is therefore movement / contrast, not stimulus side. As an S definition this test mostly relabels M and late C clusters as S.
+- Possible stricter versions (not run): cap the window at 80 ms, or exclude M clusters.
+
+**Figure.** `fig45-rm --s-test S_stim_cb` → `select_rm_S150cb/fig45/fig45_rm_late_mean.{png,svg,json}`, with panel a from `fig45_panel_a.py --rm-select …/select_rm_S150cb`.
+- No layout overlaps. C / M curves in c and e are unchanged; S is now 20,388 cells.
+- S prior_stim amplitude 0.090 (was 0.073), carried by the M overlap.
+- Every group p is at the floor (0.0005).
+
+## 2026-11-08 — S from S_stim_cb on its first 80 ms
+
+**Aim (user, 11-08).** Pick S from S_stim_cb significance within the first 80 ms post stim, plot the Fig 4.5 variant, and summarize.
+
+**Implementation.** No new compute. `S_stim_cb80` in `ANALYSES` has `src='S_stim_cb'`, and `add_truncated` keeps the first `n_bins((0, 0.08))` = 42 bins of the stage RS traces. These are the same bins as the S_stim 0–80 ms window. `select-rm --s-test S_stim_cb80` → `select_rm_S80cb/`, and `fig45-rm --s-test S_stim_cb80` truncates the population curves the same way. The rule is otherwise as for S_stim_cb: BH q ≤ 0.01 over 100 clusters, minus the onset confound, no early-choice cut. C (41) and M (16) are unchanged.
+
+**Selection.** 12 clusters pass before the cuts. The onset cut removes 6 with a pure offset (12, 13, 14, 28, 55, 79).
+
+| | S_stim (80 ms) | S_stim_cb (150 ms) | S_stim_cb80 |
+|---|---|---|---|
+| clusters | 16 | 39 | **6** (4, 5, 16, 33, 42, 95) |
+| cells | 9,709 | 20,388 | 3,066 |
+| also C | 8 | 18 | 4 (4, 16, 33, 95) |
+| also M | 3 | 14 | 1 (42) |
+
+- 4, 33 and 42 are the strongest (amplitude 0.13–0.21). The S_stim rule removed them for early choice (runs of 11–15 bins). With choice fixed they still separate stim L / R before 80 ms, so part of that early choice was stimulus.
+- 5 is the only S-only cluster, and the only one of the six with no prior significance.
+- 12 of the 16 S_stim clusters fail. Near threshold: 26 (q 0.012), 89 (0.011), 24 / 37 / 86 (0.021). Essentially no effect with choice fixed (amp ≤ 0.02): 8, 25, 30, 32, 40, 58.
+
+**Figure** (`select_rm_S80cb/fig45/fig45_rm_late_mean.{png,svg,json}`; panel a from `fig45_panel_a.py --rm-select …/select_rm_S80cb`; no layout overlaps).
+- b: S stim is flat to about 40 ms, then rises to about 0.23 by 80 ms, carried by 4, 33 and 42.
+- c: S prior (prior_stim, 150 ms): p_mean, offset (0.064) and gain (0.078 at 131 ms) all at the floor (0.0005).
+- e: S prior amplitude 0.112 (S_stim selection 0.073), close to M (0.135). C 0.052; C / M curves are identical to the other variants.
+
+**Reading.** The 80 ms cap removes the late movement / contrast leak of the 150 ms test (S∩M 14 → 1). It also leaves a small S group dominated by three strong C / M-overlapping clusters. Most of the S_stim clusters' 80 ms L / R signal does not survive holding choice fixed.
+
+**Where the figures are.** See the 11-08b entry below: everything moved to `paper_figs/fig45/`. Selection tables (`clusters.csv`, `selection.json`) stay in the data dir, `~/Downloads/ONE/alyx.internationalbrainlab.org/dmn/res/sensitivity_standard_rm100/stageRM/select_rm*/`.
+
+## 2026-11-08b — all Figure 4.5 figures moved to paper_figs/fig45
+
+**Ask (user, 11-08).** All Figure 4.5 figures, every version, and the supporting figures go in the paper figs folder.
+
+**Root.** `<oa>/manifold/paper_figs/fig45/`, with `<oa>` = `~/Downloads/ONE/openalyx.internationalbrainlab.org`. One subfolder per run: `sensitivity_standard*` → `res_standard*`, published run → `published_run` (`fig45_common.fig_dir`).
+
+| folder | what | from (data dir) |
+|---|---|---|
+| `./` (top) | published page `fig45_Spercell_Call_Mall.*`, `panel_*.*`, `summary.json` | unchanged |
+| `panel_a/` | panel a raster and cache `panel_a_test.npz` (published, also read by `fig45`) | `<oa>/dmn/res/fig45/cvTrue/plots/` |
+| `cell_types/` | `review_C_M_picks.*`, `old_type_fraction_per_cluster.*`, `cluster_id/` rasters | `<oa>/dmn/res/fig45/cvTrue/` |
+| `old_crossval/`, `old_crossval_S/` | 2025 distance plots | `<oa>/dmn/res/fig45/` |
+| `published_run/stageA`, `stageB`, `compare` | per-stage plots of the published run | `<oa>/manifold/res/fig45/cvTrue/sensitivity/` |
+| `res_standard/` | standard-table page (11-02); `2026-10-20/` older page; `stageA`, `stageB`, `compare` | alyx `dmn/res/sensitivity_standard/` |
+| `res_standard_Sp01/` | page with S at uncorrected p < 0.01; `stageBS` | `…/sensitivity_standard_Sp01/` |
+| `res_standard_clusters/` | `choice_clusters/` (C vs M, per-cluster `clusters/`); `stageCL` | `…/sensitivity_standard_clusters/` |
+| `res_standard_cmsel/` | `panel_e_Csel_Msel.*`; `choice_selected/`; `stageCS` | `…/sensitivity_standard_cmsel/` |
+| `res_standard_rm100/select_rm/` | RM page, S = S_stim 80 ms (`fig45_rm_late_mean.*`, `panel_a_raster_test.*`), `clusters_overview_*`, `group_curves_*` | `…/sensitivity_standard_rm100/stageRM/select_rm/` |
+| `res_standard_rm100/select_rm_S150cb/` | RM page, S = S_stim_cb 150 ms | `…/select_rm_S150cb/fig45/` |
+| `res_standard_rm100/select_rm_S80cb/` | RM page, S = S_stim_cb first 80 ms | `…/select_rm_S80cb/fig45/` |
+| `res_standard_rm100/stageRM`, `stageRS` | per-cluster stage plots | `…/stageRM/plots`, `…/stageRS/plots` |
+
+- 1,828 files moved (`mv`; symlinked stageA / stageB folders skipped). No figures are left in the data dirs. Only the two `compare/summary.json` tables stay with their data.
+- **Code:**
+  - Locally run commands now write here: `fig45`, `fig45-rm`, `rm-report`, `panel-e-sel`, `choice-clusters` and `choice-selected` in `fig45_sensitivity.py`; `fig45_panel_a.py`; and the figure outputs of `fig45_define_cell_types.py` and `fig45_plot_distances.py`.
+  - Tables stay in the data dirs.
+  - `stack` and `compare` (ORCD jobs) still write `stage*/plots` and `compare/` next to their data. Move those plots in after copying a run down.
+- **Check:** `fig45-rm --s-test S_stim_cb80` and `rm-report` reproduce their JSON byte for byte from the new paths. `fig45` (published, to a scratch dir) matches `summary.json`, except that the S amplitude now added to `C_vs_M_amp`; the stored file predates the panel e S change.
+
+## 2026-11-08c — standard result; Figure 4.5 moves to SI
+
+**Decision (user, 11-08).**
+- **Standard result:** `res_standard_rm100/select_rm`. That is the 100 rastermap clusters as regions (stage RM) with S from S_stim (0–80 ms, BH q ≤ 0.01, onset and early-choice cuts) and C / M by the late_mean rule. Selection S / C / M = 16 / 41 / 16 clusters.
+  - Figures: `<oa>/manifold/paper_figs/fig45/res_standard_rm100/select_rm/`.
+  - Tables: alyx `dmn/res/sensitivity_standard_rm100/stageRM/select_rm/`.
+  - The S_stim_cb (150 ms, first 80 ms), Sp01, cmsel and older res_standard pages are alternatives only.
+- **Placement:** Figure 4.5 will probably be in the SI rather than the main paper from now on.
+
+## 2026-11-10 — S vs C overlap; S without early choice and S-only variants (old S stays final)
+
+**Decision (user, 11-10).** The old S definition stays the final one for the paper: `select_rm` (S_stim 0–80 ms, BH q ≤ 0.01, onset cut, early-choice cut = run of ≥ 5 bins), S / C / M = 16 / 41 / 16. The two variants below are diagnostics only. The `select_rm` tables and page were not rewritten (checksums identical).
+
+All of this is stage RM / late_mean, no new compute. Figures are in `<oa>/manifold/paper_figs/fig45/res_standard_rm100/<select>/`; tables in alyx `dmn/res/sensitivity_standard_rm100/stageRM/<select>/`.
+
+**S vs C overlaid (`stim-sc`, `choice-sc`; `select_rm/{stim,choice}_S_vs_C_late_mean*`).**
+- Stim sensitivity (S_stim, 0–80 ms): S and C nearly coincide. Peak S 0.133, C 0.145; mean 0.058 / 0.062; both p_mean at the floor (0.0005).
+- Choice sensitivity: both at the floor in both windows. Peak stim-aligned S 0.36, C 0.24; move-aligned S 0.57, C 0.33.
+- Cell overlap (groups are whole clusters):
+
+| | clusters | cells |
+|---|---|---|
+| S | 16 | 9,709 |
+| C | 41 | 24,842 |
+| S ∩ C | 8 (15, 20, 24, 25, 30, 32, 89, 95) | 5,795 (60% of S, 23% of C) |
+| S ∩ M | 3 (37, 40, 86) | 1,555 |
+| S only | 5 (5, 8, 26, 27, 58) | 2,359 |
+
+- Disjoint groups (`--disjoint`, `*_disjoint`): S only has an early stim transient (peak near 55 ms) and flat, weak choice (peak 0.075 stim / 0.10 move). S ∩ C ramps like C in stim sensitivity and has the largest choice signal (0.31 / 0.48). C only: stim peak 0.147, choice 0.22 / 0.28. All at the p floor.
+
+**Why S still shows choice.** The early-choice cut only removes sustained runs (no S cluster has a run above 4), nothing constrains choice after 80 ms, and pooling adds power. Mean test on choice_stim cut to 0–80 ms, per S cluster:
+
+| cluster | group | p | BH q (100 clusters) |
+|---|---|---|---|
+| 5 | S only | 0.027 | 0.060 |
+| 8 | S only | 0.40 | 0.48 |
+| 26 | S only | 0.0015 | 0.007 |
+| 27 | S only | 0.0035 | 0.012 |
+| 58 | S only | 0.12 | 0.19 |
+| 15 | S∩C | 0.0005 | 0.003 |
+| 20 | S∩C | 0.0015 | 0.007 |
+| 24 | S∩C | 0.0020 | 0.009 |
+| 25 | S∩C | 0.0010 | 0.006 |
+| 30 | S∩C | 0.0015 | 0.007 |
+| 32 | S∩C | 0.0035 | 0.012 |
+| 89 | S∩C | 0.0045 | 0.014 |
+| 95 | S∩C | 0.0025 | 0.010 |
+| 37 | S∩M | 0.0075 | 0.022 |
+| 40 | S∩M | 0.0025 | 0.010 |
+| 86 | S∩M | 0.0035 | 0.012 |
+
+- 13 of 16 have p ≤ 0.01 uncorrected; only 5, 8 and 58 do not.
+- Cluster 26: the initial choice offset (first 5 bins, 6–14 ms) is not significant (p 0.057). The 0–62.5 ms offset is (0.062, p 0.0065), with no gain (p 0.061): a small constant excess over the shuffle bump, not an onset step.
+
+**Per-cluster curves against shuffles (`stim-s-all`, `stim-s-only`, `choice-s-only`).**
+- `select_rm/stim_S_clusters_late_mean`: S_stim of the 16 S clusters. A clear early transient only in 5. Late rises from 50–60 ms in 15, 20, 32, 37, 40, 95 (all also C or M). Excess riding on a shuffle bump in 24, 25, 26, 27, 30. Flat offsets in 8, 58, 86, 89.
+- `select_rm/stim_S_only_clusters_late_mean` and `choice_S_only_clusters_late_mean` (choice_stim, first 80 ms, p / q printed): the five S-only clusters.
+- `select_rm_choiceBH80/stim_S_clusters_late_mean`: the 8 clusters of the variant below.
+
+**Variant 1: early-choice cut by BH (`--early-choice bh80` → `select_rm_choiceBH80`).**
+- Rule: S_stim BH q ≤ 0.01, minus the onset confound, minus clusters whose choice_stim 0–80 ms mean test has BH q ≤ 0.01 over the 100 clusters. It replaces the run rule; every cluster the run rule removed is also removed here.
+- S = 8 clusters (5, 8, 27, 32, 37, 58, 86, 89), 4,755 cells. Also C: 32, 89. Also M: 37, 86. S only: 5, 8, 27, 58.
+- Removed from the old S: 15, 20, 24, 25, 26, 30, 40, 95 (40 and 95 at q 0.009995).
+- Page: S prior (4,053 cells / pair) p_mean and offset at the floor, gain p 0.002; panel e S amplitude 0.078. C / M unchanged. No layout overlaps.
+
+**Variant 2: S only (`--s-only` → `select_rm_Sonly`).**
+- Rule: the old S minus clusters that are also C or M (late_mean). S = 5, 8, 26, 27, 58 (2,359 cells).
+- Page: panel b S stim is a transient (peak 0.15 near 55 ms). S prior (2,047 cells / pair): p_mean and offset (0.077) at the floor, no gain (p ≈ 1). Panel e S peaks near 40 ms (amplitude 0.097) and decays, unlike the C / M ramps. No layout overlaps.
+
+**Code (`fig45_sensitivity.py`, uncommitted).**
+- New commands: `stim-sc`, `choice-sc` (`--disjoint`), `stim-s-only`, `choice-s-only`, `stim-s-all`.
+- `select-rm` / `fig45-rm` options `--early-choice bh80` and `--s-only`; the selection folder name comes from `_select_name`. Defaults are unchanged. `select-rm` now also writes `choice_stim80_p` / `choice_stim80_q` to `clusters.csv` on its next run.
+- `_badge` takes its colours from `BOX_COLORS` (same S / C / M colours, plus SC).
+- Panel a for a variant: `fig45_panel_a.py --rm-select <stageRM>/<select>` before `fig45-rm`.
+
+## 2026-11-10b — S in panels c and e on 0–80 ms (two S curves tried)
+
+**Ask (user, 11-10).** In panel c the S row covers only 80 ms and is tested on that window; in panel e the S curve stops at 80 ms. C and M rows stay at 150 ms. Both candidate S curves were drawn (user: try both), for the old S and the two 11-10 variants. The old S definition remains final.
+
+**`fig45-rm --s-prior`** (default `prior_stim`, the 150 ms page, unchanged byte for byte):
+- `prior_stim80` → `fig45_rm_late_mean_S80cut`: prior_stim (act prior within stim × choice) cut to its first 80 ms.
+- `S_prior` → `fig45_rm_late_mean_Sprior`: the S_prior analysis (0–80 ms, act prior within stim strata only).
+- In layout `sens` the 80 ms S panel keeps the 0–150 ms time axis of the C / M column below it. No layout overlaps on any of the six pages.
+
+**S prior on 0–80 ms.** p_mean is at the floor (0.0005) on all six. In-panel tests (`distance_stats`: offset = first 5 bins, gain = the rest after subtracting it):
+
+| selection | S curve | cells / pair | p_offset | p_gain | panel e S amp |
+|---|---|---|---|---|---|
+| `select_rm` (old S, final) | prior_stim cut | 8,391 | 0.0005 | 0.0005 | 0.040 |
+| `select_rm` | S_prior | 9,515 | 0.0005 | 0.0005 | 0.079 |
+| `select_rm_choiceBH80` | prior_stim cut | 4,053 | 0.0005 | 0.019 | 0.040 |
+| `select_rm_choiceBH80` | S_prior | 4,637 | 0.0005 | 0.001 | 0.053 |
+| `select_rm_Sonly` | prior_stim cut | 2,047 | 0.001 | 0.009 | 0.085 |
+| `select_rm_Sonly` | S_prior | 2,337 | 0.0005 | 0.0005 | 0.082 |
+
+- The JSON `offset_gain` (12.5 ms bins, offset = 0–62.5 ms, gain = peak after) leaves almost no bins for the gain on an 80 ms window. There the gain is significant only for S_prior on the old S (0.042, p 0.0005) and on choiceBH80 (0.018, p 0.020); the offset is at the floor on all six (0.055–0.113).
+- The S_prior curve is larger than the cut prior_stim curve on the old S (amp 0.079 vs 0.040): without choice strata it also carries the choice-linked part of the prior.
+
+## 2026-11-10c — 80 ms S replaces the 150 ms page; short S axis
+
+**Ask (user, 11-10).** No separate `_S80cut` pages: the 80 ms S replaces the old ones, and the S panel's axis (and its inset) should be shorter instead of leaving empty space.
+- `fig45-rm --s-prior` default is now `prior_stim80`, written as `fig45_rm_late_mean` (overwrites the 150 ms page in `select_rm`, `select_rm_choiceBH80`, `select_rm_Sonly`). The 150 ms S is still available as `--s-prior prior_stim` → `_S150`; `S_prior` stays `_Sprior` (also redrawn). The `_S80cut` files were deleted.
+- In layout `sens` the S axis (and the inset inside it) is narrowed to the C stim column's ms-per-pt scale, ticks 0 / 40 / 80; the histogram follows the axis. Numbers unchanged from 11-10b. No layout overlaps.
+
+## 2026-11-10d — Final page; S choice sensitivity vs shuffles
+
+**Final page (user, 11-10).** `fig45-rm --final` → `select_rm/fig45_rm_late_mean_final.{svg,png,json}`: old S (16 clusters), panels a, b, c, with the S row of c back on 150 ms prior_stim (stim × choice, like C / M) and panel e left out. No layout overlaps.
+
+**S choice sensitivity.** `choice-s-group` → `select_rm/choice_S_group_late_mean.{svg,png,json}`: S group distance (choice L vs R within stim × act block) against 100 shuffles, stim-aligned 0–150 ms and move-aligned −150–0 ms. Both p_mean at the floor (0.0005); mean distance above shuffle mean 0.122 (stim, ~7,760 cells / pair) and 0.229 (move, ~7,790). Stim-aligned: the curve sits on the shuffles for the first ~40 ms, then pulls away after ~70 ms.
+
+## 2026-11-10e — Final page: S split in b and c, S ∪ C in e
+
+**Ask (user, 11-10).** On the final page (`fig45-rm --final` → `select_rm/fig45_rm_late_mean_final`):
+- **b, first plot:** S stim (0–80 ms, minus shuffle mean) with S only (5, 8, 26, 27, 58) and S and C (15, 20, 24, 25, 30, 32, 89, 95) overlaid, dashed. Same curves as `stim-s-split`.
+- **c, beside S (the empty move-column cell):** S / S only / S and C prior_stim distance, 0–150 ms, no inset, histogram or shuffles (as `prior-s-split`); legend in the top band.
+- **e back, stim side:** S ∪ C (49 clusters, each counted once; cell counts per insertion = S + C − S∩C, checked in `prior-sc-union`) and M, minus shuffle mean; teal curve and S∪C badge. The move side is unchanged (C, M).
+- Panel e amplitude (stim): S ∪ C 0.049, M 0.135 (M / S∪C 2.8); move: C 0.050, M 0.104. No layout overlaps.
+- (11-10, later) S ∪ C in e now uses the panel a green box colour (`BOX_COLORS['SC']`, #7FC8A9); an S∪C circle is added under S / C / M in panel a; panel b's first plot has a legend (S, S only, S and C) beside the S circle, with its top band raised to 45 % to fit it.
+- (11-10, later) Panel a circle relabelled S∩C (the green boxes are S and C clusters); S ∪ C in the C-vs-M panel uses its own darker green (#2e8b57, white text); that panel is now **d**. Curves are now plotted on Figure 4's time axis (`plot_ms`: T points evenly over the window, as `analysis_functions._time_axis_for_plot`), so they start at the align event instead of the first bin centre (~6 ms); analysis code (early-choice mask, peak times) keeps the bin-centre `time_axis_ms`. d's boxes now span the c columns (372–528, 600–754); b's S plot is 372–447 (c time scale), its last plot ends at 754.
+
+## 2026-11-10f — C clusters vs bwm_dmn sequence clusters
+
+**Ask (user, 11-10).** How much do the panel a C clusters overlap the sequence clusters defined in `bwm_dmn`?
+
+**Inputs.** C = standard `select_rm` C (late_mean, 41 clusters, 24,842 cells). Sequences = `NEW_SEQ_CLUSTERS` in `bwm_dmn/fig5.py` (26 clusters, 12,182 cells; see `bwm_dmn/journals/FIG5_CLUSTERS.md`). Both come from the same rastermap fit on `concat_cvTrue.npy` (`rm_labels` 0–99), so cluster ids were matched directly. No new compute: sizes from `rm_labels`, stats from `select_rm/clusters.csv`. Scratch script only; nothing written.
+
+**Overlap.**
+
+| sequence | clusters | in C | C cells (share of sequence) |
+|---|---|---|---|
+| R_sR_cL_b | 0–3, 5–7 | none (5 is S only) | 0 |
+| L_sL_cR_b | 44–49, 51–54 | 44, 46, 54 | 1,319 (29%) |
+| change_b | 61–69 | 62, 63 | 1,096 (25%) |
+| all | 26 | 5 | 2,415 (20% of sequence cells, 10% of C) |
+
+- Sequence clusters are depleted in C: about 5,500 overlapping cells expected by size, 2,415 observed (cluster-level Fisher OR 0.25, p 0.011).
+- No sequence cluster is M; only 5 is S.
+- For comparison, the fig5 stim/integ clusters 22–28: 23–25 are C, 24–27 are S, 22 is M.
+
+**The 5 overlapping clusters** (cell-weighted means from `clusters.csv`):
+
+| | choice stim | choice move | prior stim | prior move | prior_stim q ≤ 0.01 |
+|---|---|---|---|---|---|
+| C ∩ sequence (5) | 0.010 | 0.032 | 0.005 | 0.015 | 0 / 5 |
+| other C (36) | 0.108 | 0.161 | 0.073 | 0.079 | 26 / 36 |
+| sequence not C (21) | 0.007 | 0.009 | 0.005 | 0.007 | 0 / 21 |
+
+- 44, 46, 62 and 63 enter C on a small move-aligned choice effect (q 0.001–0.008); 54 on stim-aligned choice (q 0.005). Their choice and prior effects are about 10× smaller than the rest of C. 44, 46, 54 and 62 are among the C clusters with no prior significance (11-05).
+- Unchecked guess: L_sL_cR_b is a stim-L / choice-R sequence, so a choice-specific firing pattern could leave a small trial-averaged choice L vs R distance.
+
+**Reading.** The panel a C boxes are not the sequence cells. C is mostly non-sequence clusters with large, reproducible choice ramps. Sequence clusters mostly carry no trial-averaged choice or prior effect, consistent with their weak train/test reproducibility. The 5 shared clusters add about 10% of C's cells with almost no signal, so they slightly dilute C's prior curves.
+- (11-10, final) `fig45-rm --final` page as of end of day: panel a column labels $S_sC_cB_b$ (from the trial-type keys stim{s}b{b}c{c}); circles in the Figure 4 overlay style (light fills, 0.5 pt outline, black letters); y ticks span the axis (d: data range, ≤ 0.15; d shares one y range, 10 % headroom); c insets 34 % wide ending at 86 %; **panel b shows the raw distances** (not minus shuffle mean); c top right S / S only / S∩C also raw. Also written as PDF.
+
+## 2026-11-10f — FINAL Figure 4.5 (paper version)
+
+**This is the final Figure 4.5 for the paper (user, 11-10).**
+- File: `paper_figs/fig45/res_standard_rm100/select_rm/fig45_rm_late_mean_final.{pdf,png,svg,json}`.
+- Command: `python scripts/fig45_sensitivity.py fig45-rm --out <ONE>/alyx.internationalbrainlab.org/dmn/res/sensitivity_standard_rm100 --final` (selection `select_rm`, move rule `late_mean`; panel a cache `select_rm/panel_a_test.npz`).
+- Selection: old S definition (16 clusters: S_stim BH q ≤ 0.01, minus onset confound, minus early-choice run), C 41 and M 16 clusters (late_mean). The `select_rm_choiceBH80` and `select_rm_Sonly` variants are diagnostics only.
+- Panels: **a** raster with S / C / M / S∩C boxes and circles, column labels $S_sC_cB_b$; **b** S stim (with S only, S∩C dashed) and C / M choice, raw distances; **c** S / C / M prior (150 ms, stim × choice) with shuffles, offset / gain tests and insets, plus S / S only / S∩C raw prior beside S; **d** minus shuffle mean, stim side S ∪ C and M, move side C and M, shared y range.
+- Results: S, C, M prior p_mean, p_offset, p_gain all at the floor (0.0005, 2000 shuffles), stim and move aligned. Panel d amplitude: stim S∪C 0.049, M 0.135 (×2.8); move C 0.050, M 0.104 (×2.1).
+- Caption drafted in chat 11-10 (panel b sentence: raw distances, no shuffle subtraction).
+
+## 2026-11-30 — stage SP: stim / choice sensitivity of the bwm_dmn passing cells (set up, not run)
+
+**Ask (user, 11-30).** Stim and choice sensitivity of the sequence and tornado (stim/integ, clusters 22–28) cells that pass the bwm_dmn pooled + cv detection test (stim-aligned, 0–150 ms; `bwm_dmn/journals/SEQ_DETECT.md`, "Pooled trial types").
+
+**Why a new stage.** Stage RM keeps only per-cluster sums, so a cell subset cannot be read out of it. Pooled over clusters (no new compute), both groups pass all three tests at the cluster level: sequence (26 clusters) stim excess 0.020 (53% from cluster 5), choice 0.007 / 0.014; tornado 0.059, 0.097 / 0.153; figure `bwm_dmn/journals/figs/seq_tornado_sensitivity/`.
+
+**Setup.**
+- `bwm_dmn/seq_pass_uuids.py` → `<oa>/dmn/res/seq_detect_pooled/pass_uuids.json`: `seq_pass` 333, `seq_fail` 11,849, `tornado_pass` 2,398, `tornado_fail` 1,234 (reproduces the SEQ_DETECT table).
+- `fig45_sensitivity.py pass-types` → `data/fig45/cell_types_seq_pass.npy` (fields from the rm100 types; every uuid found). Insertions: 173 / 513 / 309 / 383.
+- Stage `SP`: S_stim (0–80 ms), choice_stim (0–150 ms), choice_move (−150–0 ms) on the four types; standard trial table, act prior strata, population mode only.
+- Smoke test: 3 cached insertions, nrand 200, Alyx blocked, 0 failures; stack wrote all 12 curves.
+- Check after the run: `seq_pass` + `seq_fail` and `tornado_pass` + `tornado_fail` real distance sums must equal the stage RM sums over their clusters (sums are additive; shuffles differ by stage seed).
+
+```bash
+ONLY_STAGE=SP N_SHARDS_B=8 OUT=$ONE_CACHE_DIR/dmn/res/fig45/cvTrue/sensitivity_standard_seqpass \
+  CELL_TYPES_B=$PWD/data/fig45/cell_types_seq_pass.npy bash scripts/submit_fig45_sensitivity.sh
+```

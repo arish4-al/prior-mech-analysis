@@ -31,7 +31,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import PowerNorm
 
-from fig45_common import NEW_STACK, OUT_ROOT, TYPES_DIR, savefig_svg_png, sum_for_key
+from fig45_common import (NEW_STACK, OUT_ROOT, PAPER_FIG45, TYPES_DIR, fig_dir, savefig_svg_png,
+                          sum_for_key)
 
 OUT = OUT_ROOT / 'cvTrue'
 FIRST, LAST = 'quiescence', 'choiceR'
@@ -50,7 +51,7 @@ MAX_ROWS = 2000
 
 
 def cache_path(half):
-    return OUT / 'plots' / f'panel_a_{half}.npz'
+    return PAPER_FIG45 / 'panel_a' / f'panel_a_{half}.npz'
 
 
 def rm_picks(csv_f, move_rule):
@@ -111,11 +112,12 @@ def main():
 
     if args.rm_select:
         picks = rm_picks(args.rm_select / 'clusters.csv', args.move_rule)
-        odir, cache_f = args.rm_select / 'fig45', args.rm_select / 'fig45' / f'panel_a_{args.half}.npz'
+        odir = fig_dir(args.rm_select.parents[1]) / args.rm_select.name  # <out>/stageRM/<select>
+        cache_f = odir / f'panel_a_{args.half}.npz'
     else:
         picks_f = TYPES_DIR / 'cell_types_picks.json'
         picks = json.loads(picks_f.read_text()) if picks_f.exists() else {}
-        odir, cache_f = OUT / 'plots', cache_path(args.half)
+        odir, cache_f = PAPER_FIG45 / 'panel_a', cache_path(args.half)
 
     fig = plt.figure(figsize=(8, 9))
     ax_top = fig.add_axes([0.08, 0.45, 0.8, 0.48])
