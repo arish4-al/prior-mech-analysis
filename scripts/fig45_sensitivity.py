@@ -81,6 +81,7 @@ Usage (iblenv, outside sandbox; ORCD: scripts/submit_fig45_sensitivity.sh):
 import argparse
 import gc
 import json
+import re
 import os
 import time
 import traceback
@@ -95,8 +96,8 @@ import numpy as np
 
 from fig45_block_peths import (DEFAULT_ONE_CACHE, Loader, binned, insertion_list,
                                load_cell_types, shuffled_diffs, typed_spikes)
-from fig45_common import (CELL_TYPES, COLORS, NEW_STACK, NRAND, OUT_ROOT, PAPER_FIGS, STS,
-                          T_BIN, TYPES_DIR, savefig_svg_png)
+from fig45_common import (CELL_TYPES, COLORS, NEW_STACK, NRAND, OUT_ROOT, PAPER_FIG45, STS,
+                          T_BIN, TYPES_DIR, fig_dir, savefig_svg_png)
 
 OUT = OUT_ROOT / 'cvTrue' / 'sensitivity'
 MIN_TRIALS = 5
@@ -118,6 +119,9 @@ ANALYSES = {
     # one side of each pair is error trials), 150 ms (user, 11-05)
     'S_stim_cb': dict(align='stim', win=(0, 0.15), contrast='s', strata=('c', 'b'),
                       group='S'),
+    # S_stim_cb scored on its first 80 ms (the S_stim bins); no compute of its own (user, 11-08)
+    'S_stim_cb80': dict(align='stim', win=(0, 0.08), contrast='s', strata=('c', 'b'),
+                        group='S', src='S_stim_cb'),
 }
 RM_ANALYSES = ('S_stim', 'S_prior', 'choice_stim', 'choice_move', 'prior_stim', 'prior_move')
 S_POOL_CLUSTERS = list(range(22, 29))
@@ -136,6 +140,12 @@ CS_TYPES = ['C_sel', 'M_sel']
 RM_TYPES = [f'rm{c}' for c in range(100)]
 RM_CELL_TYPES = TYPES_DIR / 'cell_types_rm100.npy'
 CLUSTER_STAGES = ('RM', 'RS')  # rastermap clusters as regions, sharded over clusters
+# bwm_dmn pooled + cv detection (seq_detect, stim-aligned 0-150 ms): sequence and
+# stim/integ (tornado, clusters 22-28) cells that pass, and the rest of each class
+SP_TYPES = ['seq_pass', 'seq_fail', 'tornado_pass', 'tornado_fail']
+SP_CELL_TYPES = TYPES_DIR / 'cell_types_seq_pass.npy'
+SP_UUIDS = Path.home() / ('Downloads/ONE/openalyx.internationalbrainlab.org/dmn/res/'
+                          'seq_detect_pooled/pass_uuids.json')
 # stage -> analysis -> (population types, per-cell test pool or None)
 STAGES = {
     'A': {'S_stim': (['stimint'] + [f'rm{c}' for c in S_POOL_CLUSTERS], ['stimint']),
@@ -151,6 +161,7 @@ STAGES = {
            'prior_stim': (CS_TYPES, None), 'prior_move': (CS_TYPES, None)},
     'RM': {name: (RM_TYPES, None) for name in RM_ANALYSES},
     'RS': {'S_stim_cb': (RM_TYPES, None)},
+    'SP': {name: (SP_TYPES, None) for name in ('S_stim', 'choice_stim', 'choice_move')},
 }
 # comparison figure: population -> (stage, label, colour, line style)
 COMPARE = {
@@ -203,6 +214,12 @@ def time_axis_ms(win, T):
     st = int(T_BIN // STS)
     j = np.arange(T)
     return (-win[0] + (j // st) * T_BIN + (j % st) * STS + T_BIN / 2) * 1000
+
+
+def plot_ms(win, T):
+    """Plot time axis (ms): T points spread evenly over the window, as in Figure 4
+    (analysis_functions._time_axis_for_plot); curves start at the align event."""
+    return np.linspace(-win[0], win[1], T) * 1000
 
 
 def stage_types(stage):
@@ -382,6 +399,21 @@ def merged(sdir):
                 continue
             cells.setdefault(name, []).append({**v, 'pid': c['pid']})
     return pop, cells, nrand, n_done
+
+
+def n_bins(win):
+    """Bins of a window starting at the align event (42 for 80 ms, 72 for 150 ms)."""
+    return int(np.ceil(round(abs(win[1] - win[0]) / T_BIN, 6))) * int(T_BIN // STS)
+
+
+def add_truncated(traces):
+    """Add analyses with ``src`` as the first bins of their source traces."""
+    for name, spec in ANALYSES.items():
+        if 'src' in spec and spec['src'] in traces:
+            n = n_bins(spec['win'])
+            traces[name] = {t: dict(r, md=r['md'][:n], sc=r['sc'][:, :n])
+                            for t, r in traces[spec['src']].items()}
+    return traces
 
 
 def population_traces(r):
@@ -661,6 +693,7 @@ FIG4_RC = {'font.family': 'Helvetica', 'svg.fonttype': 'none', 'pdf.fonttype': 4
 PAGE_W, PAGE_H = 759.276, 600.0  # pt; Figure 4 page width
 BADGE = {'S': '#57C1EB', 'C': '#F3D37A', 'M': '#E24A33'}
 INSET_BAND = 0.30  # top fraction of each distance panel kept free for badge + inset
+E_BAND = 0.10  # C vs M panel: little headroom; its badges sit over low early curves
 
 
 def _page(fig):
@@ -683,12 +716,17 @@ def _overlay(fig):
     return ax
 
 
-def _badge(ov, x, y, letter, radius=9):
+# Figure 4 circles (paper_figs/fig4/res_standard/manual_overlay.svg): light fills,
+# 0.5 pt dark outline, black letters
+BADGE_FILL = {'S': '#a2dcf7', 'C': '#ffe398', 'M': '#db7f6b', 'SC': '#7FC8A9'}
+
+
+def _badge(ov, x, y, letter, radius=9.5, color=None, fontsize=None, text_color=None):
     """Figure 4 circle label at (x, y) pt."""
-    ov.add_patch(plt.Circle((x, y), radius, facecolor=BADGE[letter], edgecolor='none',
-                            clip_on=False))
-    ov.text(x, y, letter, fontsize=12, ha='center', va='center',
-            color='white' if letter == 'M' else 'k', zorder=6)
+    ov.add_patch(plt.Circle((x, y), radius, facecolor=color or BADGE_FILL[letter],
+                            edgecolor='#231f20', lw=0.5, clip_on=False))
+    ov.text(x, y, letter, fontsize=fontsize or (11 if len(letter) == 1 else 8), ha='center',
+            va='center', color=text_color or 'k', zorder=6)
 
 
 def _letter(fig, x, y, s):
@@ -727,7 +765,7 @@ def _draw_block_panel(ax, md, sc, color, win, stim=True, hist=None, ylabel=None,
     """
     from fig45_plot_distances import GAIN_SKIP, OFFSET_WINDOW, distance_stats
     st = distance_stats(md, sc)
-    x = time_axis_ms(win, len(md))
+    x = plot_ms(win, len(md))
     early, gain0 = OFFSET_WINDOW, GAIN_SKIP
     for i in range(min(80, len(sc))):
         if stim:
@@ -749,9 +787,10 @@ def _draw_block_panel(ax, md, sc, color, win, stim=True, hist=None, ylabel=None,
     pad = 0.04 * (hi - lo)
     lo, hi = lo - pad, hi + pad
     ax.set_ylim(lo, lo + (hi - lo) / (1 - INSET_BAND))
-    _style_ax(ax, _data_ticks(lo, hi), ylabel)
-    # Starts right of the badge so the inset's y tick labels clear it.
-    ins = ax.inset_axes([0.48, 1 - INSET_BAND + 0.02, 0.50, INSET_BAND - 0.04])
+    _style_ax(ax, _data_ticks(*ax.get_ylim(), n=5), ylabel)
+    # Starts right of the badge so the inset's y tick labels clear it, and
+    # ends left of a move-onset line at the right edge
+    ins = ax.inset_axes([0.52, 1 - INSET_BAND + 0.02, 0.34, INSET_BAND - 0.04])
     cm = sc.mean(0)
     qlo, qhi = np.percentile(sc - cm, [2.5, 97.5], axis=0)
     ins.fill_between(x, qlo, qhi, color='0.75', alpha=0.7, lw=0)
@@ -859,6 +898,16 @@ def _mask_runs(m):
     return np.c_[np.flatnonzero(d == 1), np.flatnonzero(d == -1)]
 
 
+def _seg_label(key, short):
+    """Raster column label: trial-type keys stim{s}b{b}c{c} / s{s}b{b}choice{c}
+    (stimulus side, block, choice) as $S_sC_cB_b$ plus the alignment (s / m)."""
+    m = re.fullmatch(r'(?:stim|s)([LR])b([LR])(?:c|choice)([LR])', key)
+    if not m:
+        return short
+    st, b, c = m.groups()
+    return rf'$S_{st}C_{c}B_{b}$,{"s" if key.startswith("stim") else "m"}'
+
+
 def _draw_raster(fig, ov, cache, box, letters, labels):
     """Row-binned raster in ``box`` (pt); each letter's rows outlined over its TYPE_COLS."""
     from matplotlib.colors import PowerNorm
@@ -869,11 +918,12 @@ def _draw_raster(fig, ov, cache, box, letters, labels):
     ax.imshow(img, cmap='gray_r', norm=PowerNorm(gamma=0.5, vmin=0, vmax=1.5),
               aspect='auto', interpolation='antialiased', extent=(0, img.shape[1], n, 0))
     h = 0
-    for short, w in zip(cache['seg_short'], cache['seg_lens']):
+    for key, short, w in zip(cache['seg_keys'], cache['seg_short'], cache['seg_lens']):
         if h:
             ax.axvline(h, ls='--', lw=0.4, color='grey')
         if labels:
-            ax.text(h + w / 2, 1.02, short, rotation=90, ha='center', va='bottom',
+            ax.text(h + w / 2, 1.02, _seg_label(str(key), str(short)), rotation=90,
+                    ha='center', va='bottom',
                     fontsize=7, transform=ax.get_xaxis_transform())
         h += w
     ax.set_xticks([])
@@ -897,9 +947,11 @@ def _draw_raster(fig, ov, cache, box, letters, labels):
     return ax, n
 
 
-def _panel_a(fig, ov, cache_f, zoom_ticks=(0, 10000, 20000), letters='CM', geom=None):
+def _panel_a(fig, ov, cache_f, zoom_ticks=(0, 10000, 20000), letters='CM', geom=None,
+             suc=False):
     """Raster with S / C / M boxes. ``geom`` = (raster box, circle x): no C + M zoom,
-    the raster in that box and the circles stacked vertically beside it."""
+    the raster in that box and the circles stacked vertically beside it. ``suc``: an
+    S and C circle (the green boxes) below them (compact only)."""
     compact = geom is not None
     if not cache_f.exists():
         raise FileNotFoundError(f'{cache_f}: run scripts/fig45_panel_a.py first')
@@ -911,20 +963,30 @@ def _panel_a(fig, ov, cache_f, zoom_ticks=(0, 10000, 20000), letters='CM', geom=
     for i, L in enumerate(L for L in 'SCM' if L in letters):
         _badge(ov, *((geom[1], box[1] + 10 + 22 * i) if compact
                      else ({'S': 318, 'C': 338, 'M': 358}[L], 50)),
-               L, radius=8)
+               L)
     if compact:
+        if suc:
+            _badge(ov, geom[1], box[1] + 10 + 22 * 2 + 9.5 + 4 + 11, r'$S\cap C$', radius=11,
+                   color=BOX_COLORS['SC'], fontsize=7)
         return
     az, nz = _draw_raster(fig, ov, cache, (52, 276, 300, 372), letters, False)
     az.set_yticks(zoom_ticks, ['1'] + [f'{t // 1000}K' for t in zoom_ticks[1:]])
     az.set_ylabel('C + M cells', fontsize=11, labelpad=2)
 
 
-def _draw_panel_e(fig, ov, curves, wins, colors, y0, y1, boxes, xlabel_y):
+def _draw_panel_e(fig, ov, curves, wins, colors, y0, y1, boxes, xlabel_y, stim_keys=None,
+                  badges=None, stim_grp=None):
     """Panel e: prior distance minus shuffle mean; S (if present) and C, M on the
-    stim side, C and M on the move side. Returns peak-to-trough amplitudes."""
+    stim side, C and M on the move side. Returns peak-to-trough amplitudes.
+    ``stim_keys`` / ``badges`` ((label, colour, radius)) / ``stim_grp`` override the
+    stim side (e.g. S and C as one group). Both sides share one y range."""
     amps = {}
-    stim_keys = tuple(k for k in ('S', 'C_stim', 'M_stim') if k in curves)
+    stim_keys = stim_keys or tuple(k for k in ('S', 'C_stim', 'M_stim') if k in curves)
     sy = {}
+    every = [curves[k][0] - curves[k][1].mean(0) for k in stim_keys + ('C_move', 'M_move')]
+    lo, hi = min(t.min() for t in every), max(t.max() for t in every)
+    pad = 0.04 * (hi - lo)
+    lo, hi = lo - pad, hi + pad
     for side, keys in (('stim', stim_keys), ('move', ('C_move', 'M_move'))):
         bx = boxes[side]  # (x0, x1) on the shared rows, or (x0, y0, x1, y1)
         x0, x1, sy[side] = (bx[0], bx[1], (y0, y1)) if len(bx) == 2 else (bx[0], bx[2], bx[1::2])
@@ -933,17 +995,17 @@ def _draw_panel_e(fig, ov, curves, wins, colors, y0, y1, boxes, xlabel_y):
         for key in keys:
             md, sc, _ = curves[key]
             tr = md - sc.mean(0)
-            x = time_axis_ms(wins[key], len(tr))
+            x = plot_ms(wins[key], len(tr))
             ax.plot(x, tr, color=colors[key], lw=1.3)
             trs.append(tr)
-            amps.setdefault(side, {})[key[0]] = float(tr.max() - tr.min())
-        amps[side]['M_over_C'] = amps[side]['M'] / amps[side]['C']
-        lo, hi = min(t.min() for t in trs), max(t.max() for t in trs)
-        pad = 0.04 * (hi - lo)
-        lo, hi = lo - pad, hi + pad
-        ax.set_ylim(lo, lo + (hi - lo) / (1 - INSET_BAND))
+            amps.setdefault(side, {})[key.split('_')[0]] = float(tr.max() - tr.min())
+        ref = 'C' if 'C' in amps[side] else 'SuC'
+        amps[side][f'M_over_{ref}'] = amps[side]['M'] / amps[side][ref]
+        ax.set_ylim(lo, lo + (hi - lo) / (1 - E_BAND))
         tag = 's' if side == 'stim' else 'm'
         grp = 'S,C,M' if side == 'stim' and 'S' in curves else 'C,M'
+        if side == 'stim' and stim_grp:
+            grp = stim_grp
         _style_ax(ax, _data_ticks(lo, hi),
                   rf'$d^{{\mathrm{{prior}},{tag}}}_{{\{{{grp}\}}}}(t)$')
         ax.axvline(0, color='#57C1EB' if side == 'stim' else '#e74c3c', lw=1.4)
@@ -954,8 +1016,17 @@ def _draw_panel_e(fig, ov, curves, wins, colors, y0, y1, boxes, xlabel_y):
             ax.set_xticklabels(['−150', '−100', '−50', '0'])
         _xlabel(fig, (x0 + x1) / 2, xlabel_y + sy[side][1] - y1)
     x0, (s0, s1) = boxes['stim'][0], sy['stim']
+    if badges:
+        x = x0 + 11
+        for label, color, r in badges:
+            x += r
+            _badge(ov, x, s0 + 0.15 * (s1 - s0), label, radius=r, color=color,
+                   fontsize=9 if len(label) > 1 else None,
+                   text_color='white' if label != 'M' and color == SUC_COLOR else None)
+            x += r + 4
+        return amps
     for i, L in enumerate('SCM' if 'S' in curves else 'CM'):
-        _badge(ov, x0 + 14 + 22 * i, s0 + 0.15 * (s1 - s0), L)
+        _badge(ov, x0 + 20 + 22 * i, s0 + 0.15 * (s1 - s0), L)
     return amps
 
 
@@ -975,7 +1046,7 @@ def cmd_fig45(args):
         'M_stim': _block_curve(pops, 'A', 'prior_stim', 'move_all'),
         'M_move': _block_curve(pops, 'A', 'prior_move', 'move_all'),
     }
-    _fig45_page(curves, OUT_ROOT / 'cvTrue' / 'plots' / 'panel_a_test.npz',
+    _fig45_page(curves, PAPER_FIG45 / 'panel_a' / 'panel_a_test.npz',
                 args.fig_dir, 'fig45_Spercell_Call_Mall')
 
 
@@ -991,35 +1062,42 @@ FIG45_LAYOUTS = {
     # the move cell beside S is the d schematic slot), e (stim | move)
     'sens': dict(
         page_h=660, a_geom=((52, 62, 268, 625), 287),
-        sens_boxes={'S_stim': (372, 40, 442, 120), 'choice_stim': (506, 40, 608, 120),
-                    'choice_move': (662, 40, 755, 120)}, sens_xlabel=140,
+        sens_boxes={'S_stim': (372, 40, 447, 120), 'choice_stim': (506, 40, 608, 120),
+                    'choice_move': (662, 40, 754, 120)}, sens_xlabel=140,
         s_rows=(180, 265), s_show_x=False, s_xlabel=None, s_cols=(372, 512, 515, 528),
         rows={'C': (290, 375), 'M': (400, 485)}, prior_xlabel=507,
         cols={'stim': (372, 512, 515, 528), 'move': (600, 738, 741, 754)},
-        e_boxes={'stim': (375, 540, 537, 625), 'move': (593, 540, 755, 625)}, e_xlabel=645,
+        e_boxes={'stim': (372, 540, 528, 625), 'move': (600, 540, 754, 625)}, e_xlabel=645,
         letters={'b': (306, 18), 'c': (306, 162), 'e': (306, 522)}),
 }
 
 
-def _draw_sensitivity(fig, ov, sens, boxes, xlabel_y):
+def _draw_sensitivity(fig, ov, sens, boxes, xlabel_y, raw=False):
     """Panel b (layout 'sens'): distance minus shuffle mean for S stim (0-80 ms) and
-    C / M choice aligned to stim and to movement."""
+    C / M choice aligned to stim and to movement; ``raw``: the distance itself."""
     colors = {'S': '#5BA4D9', 'C': '#f4d03f', 'M': '#e07a5f'}
     labels = {'S_stim': r'$d^{\mathrm{stim},s}_{S}(t)$', 'S_stim_cb': r'$d^{\mathrm{stim},s}_{S}(t)$',
+              'S_stim_cb80': r'$d^{\mathrm{stim},s}_{S}(t)$',
               'choice_stim': r'$d^{\mathrm{choice},s}_{\{C,M\}}(t)$',
               'choice_move': r'$d^{\mathrm{choice},m}_{\{C,M\}}(t)$'}
     for name, (x0, y0, x1, y1) in zip(sens, boxes.values()):  # S, choice stim, choice move
         ax = fig.add_axes(_box(fig, x0, y0, x1, y1))
         win, trs = ANALYSES[name]['win'], []
         for L, (md, sc, _) in sens[name].items():
-            tr = md - sc.mean(0)
-            ax.plot(time_axis_ms(win, len(tr)), tr, color=colors[L], lw=1.3)
+            tr = md if raw else md - sc.mean(0)
+            ax.plot(plot_ms(win, len(tr)), tr, color=colors.get(L, S_SPLIT_COLORS.get(L)),
+                    lw=1.3, ls='-' if L in colors else '--', label=L)
             trs.append(tr)
+        split = any(L not in colors for L in sens[name])
+        band = 0.45 if split else INSET_BAND  # room for the legend beside the badge
         lo, hi = min(t.min() for t in trs), max(t.max() for t in trs)
         pad = 0.04 * (hi - lo)
         lo, hi = lo - pad, hi + pad
-        ax.set_ylim(lo, lo + (hi - lo) / (1 - INSET_BAND))
-        _style_ax(ax, _data_ticks(lo, hi), labels[name])
+        ax.set_ylim(lo, lo + (hi - lo) / (1 - band))
+        if split:
+            ax.legend(frameon=False, fontsize=6.5, loc='upper right', handlelength=1.5,
+                      handletextpad=0.3, labelspacing=0.2, borderaxespad=0.1)
+        _style_ax(ax, _data_ticks(*ax.get_ylim(), n=5), labels[name])
         move = ANALYSES[name]['align'] == 'move'
         ax.axvline(0, color='#e74c3c' if move else '#57C1EB', lw=1.4)
         if move:
@@ -1027,23 +1105,30 @@ def _draw_sensitivity(fig, ov, sens, boxes, xlabel_y):
             ax.set_xticklabels(['−150', '−100', '−50', '0'])
         else:
             ax.set_xticks([0, 40, 80] if win[1] <= 0.1 else [0, 50, 100, 150])
-        for i, L in enumerate(sens[name]):
-            _badge(ov, x0 + 14 + 22 * i, y0 + 0.15 * (y1 - y0), L, radius=8)
+        for i, L in enumerate(L for L in sens[name] if L in colors):
+            _badge(ov, x0 + 20 + 22 * i, y0 + 0.15 * (y1 - y0), L)
         _xlabel(fig, (x0 + x1) / 2, xlabel_y)
 
 
 def _fig45_page(curves, panel_a_cache, odir, stem, zoom_ticks=(0, 10000, 20000), extra=None,
-                a_letters='CM', s_e=None, layout='published', s_name='S_prior', sens=None):
+                a_letters='CM', s_e=None, layout='published', s_name='S_prior', sens=None,
+                s_win=None, panel_e=True, s_split=None, e_stim=None, e_letter='e',
+                b_raw=False):
     """Draw the Figure 4.5 page from S / C / M prior curves; write ``<stem>`` and summary.json.
 
     ``s_e``: (name, curve) for S in panel e when it differs from panel c's S_prior.
     ``layout``: 'published' (a, b = C/M prior 2x2, c = S prior, e), or 'sens'
     (a without the zoom; b = stim / choice sensitivity from ``sens``; c = S prior
     beside the C/M prior rows; e stacked to the right of c).
-    ``s_name``: the analysis behind ``curves['S']`` (sets the S prior window)."""
+    ``s_name``: the analysis behind ``curves['S']`` (sets the S prior window);
+    ``s_win``: that curve was cut to this window (tests and panels use it).
+    ``panel_e``: False leaves panel e out (layout 'sens' final page).
+    ``s_split``: {label: curve} drawn (distance only, S solid, others dashed) in the
+    move-column cell beside S in c. ``e_stim``: dict(curves, colors, badges, grp)
+    replacing the stim side of e."""
     from fig45_plot_distances import distance_stats
     spec = {name: ANALYSES[name] for name in ('prior_stim', 'prior_move')}
-    spec['S_prior'] = ANALYSES[s_name]
+    spec['S_prior'] = dict(ANALYSES[s_name], win=s_win or ANALYSES[s_name]['win'])
     og = {}
     for key, (md, sc, _) in curves.items():
         if key == 'S':
@@ -1078,11 +1163,12 @@ def _fig45_page(curves, panel_a_cache, odir, stem, zoom_ticks=(0, 10000, 20000),
         ov = _overlay(fig)
 
         # --- a: raster, colour strips S / C / M ---
-        _panel_a(fig, ov, panel_a_cache, zoom_ticks, a_letters, g.get('a_geom'))
+        _panel_a(fig, ov, panel_a_cache, zoom_ticks, a_letters, g.get('a_geom'),
+                 suc=e_stim is not None)
         _letter(fig, 2, 18, 'a')
 
         if layout == 'sens':  # --- b: stim and choice sensitivity ---
-            _draw_sensitivity(fig, ov, sens, g['sens_boxes'], g['sens_xlabel'])
+            _draw_sensitivity(fig, ov, sens, g['sens_boxes'], g['sens_xlabel'], raw=b_raw)
             _letter(fig, *g['letters']['b'], 'b')
 
         # --- C / M prior, stim then move ---
@@ -1095,35 +1181,79 @@ def _fig45_page(curves, panel_a_cache, odir, stem, zoom_ticks=(0, 10000, 20000),
             md, sc, _ = curves[key]
             _draw_block_panel(ax, md, sc, colors[key], wins[key], stim=side == 'stim',
                               hist=hist, ylabel=ylabels[key], show_x=L == 'M')
-            _badge(ov, ax0 + 14, y0 + 0.15 * (y1 - y0), L)
+            if key == 'C_stim':
+                c_stim_xlim = ax.get_xlim()
+            _badge(ov, ax0 + 20, y0 + 0.15 * (y1 - y0), L)
         for side, (ax0, ax1, _, _) in cols.items():
             _xlabel(fig, (ax0 + ax1) / 2, bx)
         if layout == 'published':
             _letter(fig, 392, 18, 'b')
 
         # --- S prior ---
+        md, sc, _ = curves['S']
+        short = not g.get('s_show_x', True) and wins['S'] != wins['C_stim']
+        if short:
+            # an 80 ms S above the 150 ms C column: narrower axis on the C time scale
+            lo, hi = c_stim_xlim
+            c_end = plot_ms(wins['C_stim'], len(curves['C_stim'][0]))[-1]
+            s_hi = plot_ms(wins['S'], len(md))[-1] + hi - c_end
+            dx = sx0 + (sx1 - sx0) * (s_hi - lo) / (hi - lo) - sx1
+            sx1, sh0, sh1 = sx1 + dx, sh0 + dx, sh1 + dx
         ax = fig.add_axes(_box(fig, sx0, cy0, sx1, cy1))
         hist = fig.add_axes(_box(fig, sh0, cy0, sh1, cy1), sharey=ax)
-        md, sc, _ = curves['S']
         _draw_block_panel(ax, md, sc, colors['S'], wins['S'], stim=True, hist=hist,
                           ylabel=ylabels['S'], show_x=g.get('s_show_x', True))
-        _badge(ov, sx0 + 14, cy0 + 0.15 * (cy1 - cy0), 'S')
+        if short:
+            ax.set_xlim(lo, s_hi)
+            ax.set_xticks([0, 40, 80])
+        _badge(ov, sx0 + 20, cy0 + 0.15 * (cy1 - cy0), 'S')
+        if s_split:
+            mx0, mx1 = cols['move'][:2]
+            ax = fig.add_axes(_box(fig, mx0, cy0, mx1, cy1))
+            trs = []
+            for L, (md, _, _) in s_split.items():
+                ax.plot(plot_ms(wins['C_stim'], len(md)), md, color=S_SPLIT_COLORS[L],
+                        lw=1.3, ls='-' if L == 'S' else '--', label=L)
+                trs.append(md)
+            lo, hi = min(t.min() for t in trs), max(t.max() for t in trs)
+            pad = 0.04 * (hi - lo)
+            lo, hi = lo - pad, hi + pad
+            ax.set_ylim(lo, lo + (hi - lo) / (1 - INSET_BAND))
+            _style_ax(ax, _data_ticks(*ax.get_ylim(), n=5), ylabels['S'])
+            ax.axvline(0, color='#57C1EB', lw=1.4)
+            ax.set_xticks([0, 50, 100, 150])
+            ax.legend(frameon=False, fontsize=7, loc='upper center', ncol=3,
+                      handlelength=1.6, columnspacing=0.8, handletextpad=0.4,
+                      borderaxespad=0.1)
         if g['s_xlabel']:
             _xlabel(fig, (sx0 + sx1) / 2, g['s_xlabel'])
         _letter(fig, *g['letters']['c'], 'c')
 
         # --- e: S (stim side only), C and M, shuffle mean removed ---
+        amps = None
         e_curves, e_wins = dict(curves), dict(wins)
         if s_e:
             e_curves['S'], e_wins['S'] = s_e[1], ANALYSES[s_e[0]]['win']
         # _draw_panel_e puts x labels at xlabel_y + (box bottom - cy1)
         e_xl = (g['e_xlabel'] - g['e_boxes']['stim'][-1] + cy1 if 'e_xlabel' in g
                 else g['s_xlabel'])
-        amps = _draw_panel_e(fig, ov, e_curves, e_wins, colors, cy0, cy1, g['e_boxes'], e_xl)
-        _letter(fig, *g['letters']['e'], 'e')
+        if panel_e:
+            e_kw, e_colors = {}, colors
+            if e_stim:
+                e_curves.update(e_stim['curves'])
+                e_wins.update({k: wins['C_stim'] for k in e_stim['curves']})
+                e_colors = {**colors, **e_stim['colors']}
+                e_kw = dict(stim_keys=tuple(e_stim['curves']), badges=e_stim['badges'],
+                            stim_grp=e_stim['grp'])
+            amps = _draw_panel_e(fig, ov, e_curves, e_wins, e_colors, cy0, cy1,
+                                 g['e_boxes'], e_xl, **e_kw)
+            _letter(fig, *g['letters']['e'], e_letter)
 
         _place_ylabels(fig)
         savefig_svg_png(fig, odir / stem, dpi=200)
+        if '_final' in stem:  # paper page: also a PDF
+            fig.savefig((odir / stem).with_suffix('.pdf'), bbox_inches='tight',
+                        facecolor='white')
         overlaps = _panel_overlaps(fig, ov)
         plt.close(fig)
     summary['C_vs_M_amp'] = amps
@@ -1220,7 +1350,7 @@ def _choice_trace(r, win):
     keys, md, sc = population_traces(r)
     cm = sc.mean(0)
     lo, hi = np.percentile(sc - cm, [2.5, 97.5], axis=0)
-    return dict(x=time_axis_ms(win, len(md)), y=md - cm, lo=lo, hi=hi,
+    return dict(x=plot_ms(win, len(md)), y=md - cm, lo=lo, hi=hi,
                 n=int(np.median([r['n'][k] for k in keys])),
                 p_mean=distance_stats(md, sc)['p_mean'])
 
@@ -1258,7 +1388,7 @@ def cmd_choice_clusters(args):
     """Choice sensitivity (choice L vs R within stim x act block; stim 0-150 ms,
     move -150-0 ms), distance minus shuffle mean: C vs M groups from stage A,
     then one figure per C / M rastermap cluster from stage CL."""
-    odir = args.fig_dir or args.out / 'choice_clusters'
+    odir = args.fig_dir or fig_dir(args.out) / 'choice_clusters'
     odir.mkdir(parents=True, exist_ok=True)
     wins = {n: ANALYSES[n]['win'] for n in ('choice_stim', 'choice_move')}
     size = (490 / 72, 215 / 72)
@@ -1349,7 +1479,7 @@ def cmd_choice_selected(args):
     """Choice and prior sensitivity of C_sel / M_sel (stage CS), next to C all /
     M all (stage A): overlaid curves; end peak / slopes of each raw choice
     curve; prior offset / gain as in Figure 4.5 (move offset from stim)."""
-    odir = args.fig_dir or args.out / 'choice_selected'
+    odir = args.fig_dir or fig_dir(args.out) / 'choice_selected'
     odir.mkdir(parents=True, exist_ok=True)
     wins = {n: ANALYSES[n]['win'] for n in ('choice_stim', 'choice_move')}
     pops = {s: np.load(stage_dir(args.out, s) / 'population.npy', allow_pickle=True).item()
@@ -1437,7 +1567,7 @@ def cmd_panel_e_sel(args):
                for L in 'CM' for side in ('stim', 'move')}}
     colors = {'S': '#5BA4D9', 'C_stim': '#f4d03f', 'C_move': '#f4d03f',
               'M_stim': '#e07a5f', 'M_move': '#e07a5f'}
-    odir = args.fig_dir or args.out / 'fig45'
+    odir = args.fig_dir or fig_dir(args.out)
     with plt.rc_context(FIG4_RC):
         fig = plt.figure(figsize=(320 / 72, 190 / 72))
         fig.patch.set_facecolor('white')
@@ -1453,6 +1583,22 @@ def cmd_panel_e_sel(args):
     (odir / 'panel_e_Csel_Msel.json').write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))
     print('wrote', odir)
+
+
+def cmd_pass_types(args):
+    """Stage SP types from bwm_dmn seq_pass_uuids.py (pass_uuids.json), with the
+    per-cell fields of the rm100 types."""
+    wanted = json.loads(Path(args.uuids).read_text())
+    _, ct_raw = load_cell_types(RM_CELL_TYPES)
+    types = subset_types(ct_raw, {t: set(wanted[t]) for t in SP_TYPES})
+    for t in SP_TYPES:
+        n, m = len(wanted[t]), len(types[t]['uuids'])
+        print(t, m, 'of', n, 'cells,', len(set(types[t]['pid'])), 'insertions')
+        if m != n:
+            raise KeyError(f'{t}: {n - m} uuids not in {RM_CELL_TYPES}')
+    out = {'source': str(args.uuids), 'types': types, 'insertions': ct_raw['insertions']}
+    save_atomic(out, SP_CELL_TYPES)
+    print('wrote', SP_CELL_TYPES)
 
 
 def cmd_rm_types(args):
@@ -1516,9 +1662,16 @@ def cmd_select_rm(args):
     C = integrator on either row, M = movement. Prior: BH <= 0.01 per window, with
     offset / gain as in Figure 4.5 (move offset from the stim curve).
 
+    ``--early-choice bh80``: the early-choice cut is instead the mean test on the
+    first 80 ms of choice_stim, BH <= 0.01 over the clusters (user, 11-10). Writes
+    ``select_rm_choiceBH80`` (C / M unchanged).
+    ``--s-only``: S clusters that are also C or M (late_mean) are dropped from S
+    (user, 11-10). Writes ``<select>_Sonly`` (C / M unchanged).
     ``--s-test S_stim_cb``: S from stage RS instead (stim L vs R within choice x act
     prior, 0-150 ms), BH <= 0.01 minus the onset confound; no early-choice cut, since
     choice is held fixed. Writes ``select_rm_S150cb`` (C / M unchanged).
+    ``--s-test S_stim_cb80``: the same, on the first 80 ms of S_stim_cb
+    (``select_rm_S80cb``).
     """
     import csv
     from fig45_plot_distances import distance_stats
@@ -1527,7 +1680,8 @@ def cmd_select_rm(args):
     if args.s_test != 'S_stim':
         traces.update(np.load(stage_dir(args.out, 'RS') / 'traces.npy',
                               allow_pickle=True).item())
-    odir = sdir / SELECT_DIRS[args.s_test]
+        add_truncated(traces)
+    odir = sdir / _select_name(args)
     odir.mkdir(parents=True, exist_ok=True)
     rows = []
     for t in RM_TYPES:
@@ -1551,6 +1705,9 @@ def cmd_select_rm(args):
             p_bin = (1 + (sc >= md[None]).sum(0)) / (1 + len(sc))
             early = time_axis_ms(ANALYSES['choice_stim']['win'], len(md)) <= EARLY_CHOICE_MS
             row['early_choice_run'] = _longest_run(p_bin[early] <= RM_ALPHA)
+            n80 = n_bins((0, EARLY_CHOICE_MS / 1000))
+            row['choice_stim80_p'] = distance_stats(md[:n80], sc[:, :n80],
+                                                    alpha=RM_ALPHA)['p_mean']
             row['slope_overall_stim'] = _shape(md, ANALYSES['choice_stim']['win'])[
                 'slope_overall_per_s']
         if 'choice_move' in tr:
@@ -1569,13 +1726,18 @@ def cmd_select_rm(args):
         q = bh_adjusted([r[f'{name}_p'] for r in rows])
         for r, v in zip(rows, q):
             r[f'{name}_q'] = float(v)
+    for r, v in zip(rows, bh_adjusted([r.get('choice_stim80_p', np.nan) for r in rows])):
+        r['choice_stim80_q'] = float(v)
     get = lambda r, k, d=np.nan: r.get(k, d)
     for r in rows:
         r['s80'] = bool(get(r, f'{args.s_test}_q') <= RM_ALPHA)  # the S stim test passes
         r['onset_confound'] = bool(get(r, 'S_p_offset', 1) <= RM_ALPHA
                                    and get(r, 'S_p_gain', 1) > RM_ALPHA)
-        r['early_choice'] = (args.s_test == 'S_stim'
-                             and bool(get(r, 'early_choice_run', 0) >= EARLY_CHOICE_RUN))
+        if args.early_choice == 'bh80':
+            r['early_choice'] = bool(get(r, 'choice_stim80_q') <= RM_ALPHA)
+        else:
+            r['early_choice'] = (args.s_test == 'S_stim'
+                                 and bool(get(r, 'early_choice_run', 0) >= EARLY_CHOICE_RUN))
         r['S'] = r['s80'] and not r['onset_confound'] and not r['early_choice']
         r['choice_s'] = bool(get(r, 'choice_stim_q') <= RM_ALPHA)
         r['choice_m'] = bool(get(r, 'choice_move_q') <= RM_ALPHA)
@@ -1593,6 +1755,9 @@ def cmd_select_rm(args):
             r[f'M_{rule}'] = move
             r[f'C_{rule}'] = integ_s or integ_m
             r[f'C_stimrow_{rule}'] = integ_s
+    if args.s_only:
+        for r in rows:
+            r['S'] = r['S'] and not (r['C_late_mean'] or r['M_late_mean'])
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with open(odir / 'clusters.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -1601,6 +1766,8 @@ def cmd_select_rm(args):
     sel = lambda k: [r['cluster'] for r in rows if r.get(k)]
     summary = {
         'alpha_bh': RM_ALPHA, 'n_clusters': len(rows), 's_test': args.s_test,
+        **({'early_choice_rule': 'bh80'} if args.early_choice == 'bh80' else {}),
+        **({'s_only': True} if args.s_only else {}),
         'move_slope_cuts': cuts | {'end_peak': None},
         'S': sel('S'), 's80_before_cuts': sel('s80'),
         'onset_confound': [r['cluster'] for r in rows if r['s80'] and r['onset_confound']],
@@ -1618,7 +1785,19 @@ def cmd_select_rm(args):
 
 
 RM_GROUP_COLORS = {'S': '#57C1EB', 'C': '#F3D37A', 'M': '#E24A33'}
-SELECT_DIRS = {'S_stim': 'select_rm', 'S_stim_cb': 'select_rm_S150cb'}
+SELECT_DIRS = {'S_stim': 'select_rm', 'S_stim_cb': 'select_rm_S150cb',
+               'S_stim_cb80': 'select_rm_S80cb'}
+EARLY_CHOICE_BH = '_choiceBH80'  # S_stim selection with --early-choice bh80
+
+
+def _select_name(args):
+    bh = getattr(args, 'early_choice', 'run') == 'bh80'
+    if bh and args.s_test != 'S_stim':
+        raise ValueError('--early-choice bh80 goes with --s-test S_stim')
+    return (SELECT_DIRS[args.s_test] + (EARLY_CHOICE_BH if bh else '')
+            + ('_Sonly' if getattr(args, 's_only', False) else ''))
+
+
 RM_ROWS = ('S_stim', 'choice_stim', 'choice_move', 'S_prior', 'prior_stim', 'prior_move')
 
 
@@ -1642,30 +1821,418 @@ def _rm_group(pop, name, clusters):
 def cmd_fig45_rm(args):
     """Figure 4.5 layout on the stage RM selection: S / C / M = all clusters of each
     group (no prior gate); panel a outlines the RM S / C / M clusters
-    (``fig45_panel_a.py --rm-select``). S in c and e is prior_stim (150 ms,
-    stim x choice), like C and M. ``--s-test`` picks the selection (``SELECT_DIRS``);
+    (``fig45_panel_a.py --rm-select``). S in c and e is prior_stim (stim x choice),
+    like C and M, cut to 0-80 ms by default (``--s-prior``). ``--s-test`` picks the selection (``SELECT_DIRS``);
     panel b's S curve is that S test."""
-    odir = stage_dir(args.out, 'RM') / SELECT_DIRS[args.s_test]
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
     _, members = _rm_members(odir, args.move_rule)
     pop = np.load(stage_dir(args.out, 'RM') / 'population.npy', allow_pickle=True).item()
     if args.s_test != 'S_stim':
         pop.update(np.load(stage_dir(args.out, 'RS') / 'population.npy',
                            allow_pickle=True).item())
-    def curve(g, name):
-        r = _rm_group(pop, name, members[g])
+    split = _sc_groups(members, True)[0]
+    groups = dict(members, **{'S only': split['S'], 'S and C': split['SC'],
+                              'SuC': sorted(set(members['S']) | set(members['C']))})
+    def curve(g, name, win=None):
+        spec = ANALYSES[name]
+        r = _rm_group(pop, spec.get('src', name), groups[g])
         keys, md, sc = population_traces(r)
+        if 'src' in spec or win:
+            n = n_bins(win or spec['win'])
+            md, sc = md[:n], sc[:, :n]
         return md, sc, int(np.median([r['n'][k] for k in keys]))
+    # S in c and e (--s-prior): prior_stim, its first 80 ms, or S_prior (user, 11-10)
+    s_name, s_win, tag = {'prior_stim': ('prior_stim', None, '_S150'),
+                          'prior_stim80': ('prior_stim', (0, 0.08), ''),
+                          'S_prior': ('S_prior', None, '_Sprior')}[args.s_prior]
+    if args.final:  # paper page: 150 ms S in c (user, 11-10)
+        s_name, s_win, tag = 'prior_stim', None, '_final'
     curves = {key: curve(g, name) for key, (g, name) in {
-        'S': ('S', 'prior_stim'), 'C_stim': ('C', 'prior_stim'), 'C_move': ('C', 'prior_move'),
+        'C_stim': ('C', 'prior_stim'), 'C_move': ('C', 'prior_move'),
         'M_stim': ('M', 'prior_stim'), 'M_move': ('M', 'prior_move')}.items()}
+    curves = {'S': curve('S', s_name, s_win), **curves}
     # c and e: S on the same 150 ms stim x choice curve as C / M (user, 11-05)
-    _fig45_page(curves, odir / 'fig45' / 'panel_a_test.npz', odir / 'fig45',
-                f'fig45_rm_{args.move_rule}', zoom_ticks=(0, 10000, 20000, 30000),
-                extra={'move_rule': args.move_rule, 'members': members, 'S_analysis': 'prior_stim'},
-                a_letters='SCM', layout='sens', s_name='prior_stim',
-                sens={args.s_test: {'S': curve('S', args.s_test)},
+    fdir = fig_dir(args.out) / _select_name(args)
+    _fig45_page(curves, fdir / 'panel_a_test.npz', fdir,
+                f'fig45_rm_{args.move_rule}{tag}', zoom_ticks=(0, 10000, 20000, 30000),
+                extra={'move_rule': args.move_rule, 'members': members,
+                       'S_analysis': 'prior_stim' if args.final else args.s_prior},
+                a_letters='SCM', layout='sens', s_name=s_name, s_win=s_win,
+                b_raw=args.final,  # final: b is the distance itself (user, 11-10)
+                **(dict(  # final: b and c add S only / S and C; e stim = S u C and M
+                    s_split={L: curve(L, 'prior_stim') for L in ('S', 'S only', 'S and C')},
+                    e_stim=dict(curves={'SuC_stim': curve('SuC', 'prior_stim'),
+                                        'M_stim': curves['M_stim']},
+                                colors={'SuC_stim': SUC_COLOR},
+                                badges=[(r'$S\cup C$', SUC_COLOR, 13),
+                                        ('M', BADGE_FILL['M'], 9.5)],
+                                grp=r'S\cup C,M'), e_letter='d') if args.final else {}),
+                sens={args.s_test: {'S': curve('S', args.s_test),
+                                    **({L: curve(L, args.s_test) for L in ('S only', 'S and C')}
+                                       if args.final else {})},
                       'choice_stim': {L: curve(L, 'choice_stim') for L in 'CM'},
                       'choice_move': {L: curve(L, 'choice_move') for L in 'CM'}})
+
+
+SC_COLORS = {'S': '#5BA4D9', 'SC': '#7FC8A9', 'C': '#f4d03f'}
+S_SPLIT_COLORS = {'S': '#5BA4D9', 'S only': '#1f4e79', 'S and C': '#7FC8A9'}
+SUC_COLOR = '#2e8b57'  # S and C as one group (union) in d; not the S and C box green
+
+
+def _sc_groups(members, disjoint):
+    """S and C cluster lists; ``disjoint``: S only (not C, not M), S∩C, C only."""
+    S, C, M = (set(members[g]) for g in 'SCM')
+    if not disjoint:
+        return {'S': sorted(S), 'C': sorted(C)}, ''
+    return {'S': sorted(S - C - M), 'SC': sorted(S & C), 'C': sorted(C - S)}, '_disjoint'
+
+
+def cmd_stim_sc(args):
+    """Stim sensitivity (``--s-test``, default S_stim: stim L vs R within act block,
+    0-80 ms) of the S and C groups of the stage RM selection, overlaid; distance
+    minus shuffle mean with the shuffle band."""
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
+    _, members = _rm_members(odir, args.move_rule)
+    spec = ANALYSES[args.s_test]
+    src = spec.get('src', args.s_test)
+    pop = np.load(stage_dir(args.out, 'RS' if src in STAGES['RS'] else 'RM') / 'population.npy',
+                  allow_pickle=True).item()
+    n = n_bins(spec['win'])
+    groups, tag = _sc_groups(members, args.disjoint)
+    curves = {}
+    for L, cl in groups.items():
+        r = _rm_group(pop, src, cl)
+        r = dict(r, dist={k: v[:n] for k, v in r['dist'].items()},
+                 ctrl={k: v[:, :n] for k, v in r['ctrl'].items()})
+        curves[L] = _choice_trace(r, spec['win'])
+    fdir = fig_dir(args.out) / _select_name(args)
+    fdir.mkdir(parents=True, exist_ok=True)
+    colors = SC_COLORS
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=(255 / 72, 215 / 72))
+        fig.patch.set_facecolor('white')
+        ov = _overlay(fig)
+        ax = fig.add_axes(_box(fig, 70, 40, 235, 170))
+        for L, tr in curves.items():
+            ax.fill_between(tr['x'], tr['lo'], tr['hi'], color=colors[L], alpha=0.18, lw=0)
+            ax.plot(tr['x'], tr['y'], color=colors[L], lw=1.5)
+        ax.axhline(0, color='k', lw=0.5)
+        ax.axvline(0, color='#57C1EB', lw=1.4)
+        ys = np.concatenate([np.r_[t['y'], t['lo'], t['hi']] for t in curves.values()])
+        lo, hi = ys.min(), ys.max()
+        pad = 0.04 * (hi - lo)
+        lo, hi = lo - pad, hi + pad
+        ax.set_ylim(lo, lo + (hi - lo) / (1 - INSET_BAND))
+        _style_ax(ax, _data_ticks(lo, hi), r'$d^{\mathrm{stim},s}(t)$')
+        ax.set_xticks([0, 40, 80] if spec['win'][1] <= 0.1 else [0, 50, 100, 150])
+        _xlabel(fig, 152.5, 192)
+        for i, L in enumerate(groups):
+            _badge(ov, 84 + 22 * i, 58, L)
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'stim_S_vs_C_{args.move_rule}{tag}', dpi=200)
+        plt.close(fig)
+    summary = {'analysis': args.s_test, 'move_rule': args.move_rule,
+               'members': groups,
+               'groups': {L: {'n_median': v['n'], 'p_mean': v['p_mean'],
+                              'amp': float(v['y'].max()), 'mean': float(v['y'].mean())}
+                          for L, v in curves.items()}}
+    (fdir / f'stim_S_vs_C_{args.move_rule}{tag}.json').write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary['groups'], indent=1))
+
+
+def _s_only_clusters(args, names, ylabels, stem, win=None, all_s=False):
+    """Each S-only cluster (S, not C, not M; ``all_s``: every S cluster) of the stage
+    RM selection against its shuffles: one row per analysis in ``names``, one panel
+    per cluster. ``win``:
+    keep only that window's first bins and print each cluster's mean-test p and
+    BH q (over the 100 clusters) on them."""
+    from fig45_plot_distances import distance_stats
+    sdir = stage_dir(args.out, 'RM')
+    _, members = _rm_members(sdir / _select_name(args), args.move_rule)
+    clusters = members['S'] if all_s else _sc_groups(members, True)[0]['S']
+    traces = np.load(sdir / 'traces.npy', allow_pickle=True).item()
+    fdir = fig_dir(args.out) / _select_name(args)
+    fdir.mkdir(parents=True, exist_ok=True)
+    w, h = 150, 170
+    ncol = min(len(clusters), 8)  # one analysis: clusters wrap onto rows of 8
+    nrow = len(names) if len(names) > 1 else -(-len(clusters) // ncol)
+    if len(names) == 1 and nrow > 1:
+        h = 195  # room for the titles of the wrapped rows
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=((40 + w * ncol) / 72, (30 + h * nrow) / 72))
+        fig.patch.set_facecolor('white')
+        for j, (name, ylabel) in enumerate(zip(names, ylabels)):
+            move = ANALYSES[name]['align'] == 'move'
+            n = n_bins(win or ANALYSES[name]['win'])
+            cut = lambda t: (traces[name][t]['md'].astype(float)[:n],
+                             traces[name][t]['sc'].astype(float)[:, :n])
+            if win:
+                pv = [distance_stats(*cut(t), alpha=RM_ALPHA)['p_mean'] for t in RM_TYPES]
+                pq = dict(zip(RM_TYPES, zip(pv, bh_adjusted(pv))))
+            for i, c in enumerate(clusters):
+                md, sc = cut(f'rm{c}')
+                i, j = (i, j) if len(names) > 1 else (i % ncol, i // ncol)
+                x = plot_ms(win or ANALYSES[name]['win'], len(md))
+                ax = fig.add_axes(_box(fig, 60 + w * i, 30 + h * j, 60 + w * i + 105,
+                                       150 + h * j))
+                for k in range(min(100, len(sc))):
+                    ax.plot(x, sc[k], color='0.75', lw=0.2, alpha=0.5)
+                ax.plot(x, md, color=SC_COLORS['S'], lw=1.5)
+                lo, hi = min(md.min(), sc[:100].min()), max(md.max(), sc[:100].max())
+                pad = 0.04 * (hi - lo)
+                ax.set_ylim(lo - pad, hi + pad)
+                if win:  # headroom for the p / q line
+                    ax.set_ylim(lo - pad, hi + pad + 0.18 * (hi - lo))
+                    ax.text(0.98, 0.98, 'p {:.2g} / q {:.2g}'.format(*pq[f'rm{c}']),
+                            transform=ax.transAxes, ha='right', va='top', fontsize=9)
+                _style_ax(ax, _data_ticks(lo, hi), ylabel if i == 0 else None)
+                ax.axvline(0, color='#e74c3c' if move else '#57C1EB', lw=1.4)
+                if move:
+                    ax.set_xticks([-150, -100, -50, 0])
+                    ax.set_xticklabels(['\u2212150', '\u2212100', '\u221250', '0'])
+                else:
+                    ax.set_xticks([0, 40, 80] if x[-1] <= 100 else [0, 50, 100, 150])
+                if j == 0 or len(names) == 1:
+                    ax.set_title(f'cluster {c}', fontsize=12)
+                _xlabel(fig, 60 + w * i + 52.5, 172 + h * j)
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'{stem}_{args.move_rule}', dpi=200)
+        plt.close(fig)
+    print('clusters', clusters, 'wrote', fdir)
+
+
+def cmd_stim_s_only(args):
+    """Stim sensitivity (S_stim, 0-80 ms) of each S-only cluster against its shuffles."""
+    _s_only_clusters(args, ['S_stim'], [r'$d^{\mathrm{stim},s}(t)$'], 'stim_S_only_clusters')
+
+
+def cmd_stim_s_all(args):
+    """Stim sensitivity (S_stim, 0-80 ms) of every S cluster against its shuffles."""
+    _s_only_clusters(args, ['S_stim'], [r'$d^{\mathrm{stim},s}(t)$'], 'stim_S_clusters',
+                     all_s=True)
+
+
+def cmd_choice_s_only(args):
+    """Choice sensitivity (choice_stim, first 80 ms) of each S-only cluster against
+    its shuffles, with the 0-80 ms mean-test p and BH q."""
+    _s_only_clusters(args, ['choice_stim'], [r'$d^{\mathrm{choice},s}(t)$'],
+                     'choice_S_only_clusters', win=(0, 0.08))
+
+
+def cmd_choice_s_group(args):
+    """Choice sensitivity of the S group (all S clusters) against its shuffles,
+    aligned to stim (choice_stim, 0-150 ms) and to movement (choice_move)."""
+    from fig45_plot_distances import distance_stats
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
+    _, members = _rm_members(odir, args.move_rule)
+    pop = np.load(stage_dir(args.out, 'RM') / 'population.npy', allow_pickle=True).item()
+    fdir = fig_dir(args.out) / _select_name(args)
+    fdir.mkdir(parents=True, exist_ok=True)
+    summary = {'move_rule': args.move_rule, 'S': members['S']}
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=(400 / 72, 200 / 72))
+        fig.patch.set_facecolor('white')
+        for i, name in enumerate(('choice_stim', 'choice_move')):
+            r = _rm_group(pop, name, members['S'])
+            keys, md, sc = population_traces(r)
+            move = ANALYSES[name]['align'] == 'move'
+            x = plot_ms(ANALYSES[name]['win'], len(md))
+            x0 = 60 + 180 * i
+            ax = fig.add_axes(_box(fig, x0, 30, x0 + 130, 150))
+            for k in range(min(100, len(sc))):
+                ax.plot(x, sc[k], color='0.75', lw=0.2, alpha=0.5)
+            ax.plot(x, md, color=SC_COLORS['S'], lw=1.5)
+            lo, hi = min(md.min(), sc[:100].min()), max(md.max(), sc[:100].max())
+            pad = 0.04 * (hi - lo)
+            ax.set_ylim(lo - pad, hi + pad)
+            tag = 'm' if move else 's'
+            _style_ax(ax, _data_ticks(lo, hi), rf'$d^{{\mathrm{{choice}},{tag}}}_{{S}}(t)$')
+            ax.axvline(0, color='#e74c3c' if move else '#57C1EB', lw=1.4)
+            if move:
+                ax.set_xticks([-150, -100, -50, 0])
+                ax.set_xticklabels(['\u2212150', '\u2212100', '\u221250', '0'])
+            else:
+                ax.set_xticks([0, 50, 100, 150])
+            _xlabel(fig, x0 + 65, 172)
+            summary[name] = {'n_median': int(np.median([r['n'][k] for k in keys])),
+                             'p_mean': distance_stats(md, sc)['p_mean'],
+                             'mean_minus_shuffle': float((md - sc.mean(0)).mean())}
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'choice_S_group_{args.move_rule}', dpi=200)
+        plt.close(fig)
+    (fdir / f'choice_S_group_{args.move_rule}.json').write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary, indent=1), 'wrote', fdir)
+
+
+M_SPLIT_COLORS = {'M': '#e07a5f', 'M only': '#8b2e1a', 'M and S': '#5BA4D9'}
+C_SPLIT_COLORS = {'C': '#f4d03f', 'C only': '#b8860b', 'C and S': '#5BA4D9'}
+
+
+def _s_split(args, name, ylabel, stem, minus_shuffle, group='S'):
+    """All S overlaid with S only (not C, not M) and S and C (dashed), each pooled
+    like the group. ``minus_shuffle``: distance minus shuffle mean (panel b), else the
+    distance itself (panel c without inset, histogram and shuffles). ``group='M'``:
+    M with M only (not S, not C) and M and S (M and C is empty under late_mean);
+    ``group='C'``: C with C only (not S, not M) and C and S."""
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
+    _, members = _rm_members(odir, args.move_rule)
+    pop = np.load(stage_dir(args.out, 'RM') / 'population.npy', allow_pickle=True).item()
+    S, C, M = (set(members[g]) for g in 'SCM')
+    if group == 'S':
+        groups = {'S': sorted(S), 'S only': sorted(S - C - M), 'S and C': sorted(S & C)}
+        colors = S_SPLIT_COLORS
+    elif group == 'M':
+        groups = {'M': sorted(M), 'M only': sorted(M - S - C), 'M and S': sorted(M & S)}
+        colors = M_SPLIT_COLORS
+    else:
+        groups = {'C': sorted(C), 'C only': sorted(C - S - M), 'C and S': sorted(C & S)}
+        colors = C_SPLIT_COLORS
+    win = ANALYSES[name]['win']
+    fdir = fig_dir(args.out) / _select_name(args)
+    summary = {'move_rule': args.move_rule, 'analysis': name, 'members': groups}
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=(290 / 72, 160 / 72))
+        fig.patch.set_facecolor('white')
+        ax = fig.add_axes(_box(fig, 70, 20, 200, 120))
+        trs = []
+        for L, cl in groups.items():
+            r = _rm_group(pop, name, cl)
+            keys, md, sc = population_traces(r)
+            tr = md - sc.mean(0) if minus_shuffle else md
+            ax.plot(plot_ms(win, len(tr)), tr, color=colors[L], lw=1.3, label=L,
+                    ls='-' if L == group else '--')
+            trs.append(tr)
+            summary[L] = {'n_median': int(np.median([r['n'][k] for k in keys])),
+                          'peak': float(tr.max()), 'mean': float(tr.mean())}
+        lo, hi = min(t.min() for t in trs), max(t.max() for t in trs)
+        pad = 0.04 * (hi - lo)
+        lo, hi = lo - pad, hi + pad
+        ax.set_ylim(lo, hi)
+        _style_ax(ax, _data_ticks(lo, hi), ylabel)
+        if ANALYSES[name]['align'] == 'move':
+            ax.axvline(0, color='#e74c3c', lw=1.4)
+            ax.set_xticks([-150, -100, -50, 0])
+            ax.set_xticklabels(['\u2212150', '\u2212100', '\u221250', '0'])
+        else:
+            ax.axvline(0, color='#57C1EB', lw=1.4)
+            ax.set_xticks([0, 40, 80] if win[1] <= 0.1 else [0, 50, 100, 150])
+        ax.legend(frameon=False, fontsize=8, loc='upper left', handlelength=1.8,
+                  bbox_to_anchor=(1.02, 1))
+        _xlabel(fig, 135, 140)
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'{stem}_{args.move_rule}', dpi=200)
+        plt.close(fig)
+    (fdir / f'{stem}_{args.move_rule}.json').write_text(json.dumps(summary, indent=1))
+    print(json.dumps({k: v for k, v in summary.items() if k != 'members'}, indent=1))
+
+
+def cmd_stim_s_split(args):
+    """Panel b's first plot (S_stim, 0-80 ms, distance minus shuffle mean): all S,
+    S only and S and C."""
+    _s_split(args, 'S_stim', r'$d^{\mathrm{stim},s}_{S}(t)$', 'stim_S_split', True)
+
+
+def cmd_prior_m_split(args):
+    """Panel c's M stim plot (prior_stim, 0-150 ms, distance) without inset, histogram
+    or shuffles: all M, M only and M and S."""
+    _s_split(args, 'prior_stim', r'$d^{\mathrm{prior},s}_{M}(t)$', 'prior_M_split', False,
+             group='M')
+
+
+def cmd_prior_move_split(args):
+    """Panel e's move plot (prior_move, -150-0 ms, distance minus shuffle mean), one
+    figure each for C (C only, C and S) and M (M only, M and S)."""
+    for g in 'CM':
+        _s_split(args, 'prior_move', rf'$d^{{\mathrm{{prior}},m}}_{{{g}}}(t)$',
+                 f'prior_move_{g}_split', True, group=g)
+
+
+def cmd_prior_s_split(args):
+    """Panel c's first plot (prior_stim, 0-150 ms, distance) without inset, histogram
+    or shuffles: all S, S only and S and C."""
+    _s_split(args, 'prior_stim', r'$d^{\mathrm{prior},s}_{S}(t)$', 'prior_S_split', False)
+
+
+def cmd_prior_sc_union(args):
+    """Panel e's first plot (prior_stim, 0-150 ms, distance minus shuffle mean) with
+    S and C as one group: the union of their clusters, each cluster (and so each
+    cell) counted once; M as on the page."""
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
+    _, members = _rm_members(odir, args.move_rule)
+    pop = np.load(stage_dir(args.out, 'RM') / 'population.npy', allow_pickle=True).item()
+    U = r'$S \cup C$'
+    groups = {U: sorted(set(members['S']) | set(members['C'])), 'M': members['M']}
+    colors = {U: '#7FC8A9', 'M': '#e07a5f'}
+    win = ANALYSES['prior_stim']['win']
+    fdir = fig_dir(args.out) / _select_name(args)
+    summary = {'move_rule': args.move_rule, 'members': groups}
+    # cells per insertion of the union vs S + C - S and C: no cell counted twice
+    n = {g: _rm_group(pop, 'prior_stim', cl)['n']
+         for g, cl in (('S', members['S']), ('C', members['C']),
+                       ('SC', sorted(set(members['S']) & set(members['C']))),
+                       ('U', groups[U]))}
+    assert all(n['U'][k] == n['S'].get(k, 0) + n['C'].get(k, 0) - n['SC'].get(k, 0)
+               for k in n['U'])
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=(290 / 72, 160 / 72))
+        fig.patch.set_facecolor('white')
+        ax = fig.add_axes(_box(fig, 70, 20, 200, 120))
+        trs = []
+        for L, cl in groups.items():
+            r = _rm_group(pop, 'prior_stim', cl)
+            keys, md, sc = population_traces(r)
+            tr = md - sc.mean(0)
+            ax.plot(plot_ms(win, len(tr)), tr, color=colors[L], lw=1.3, label=L)
+            trs.append(tr)
+            summary[L] = {'n_median': int(np.median([r['n'][k] for k in keys])),
+                          'amp': float(tr.max() - tr.min()), 'mean': float(tr.mean())}
+        lo, hi = min(t.min() for t in trs), max(t.max() for t in trs)
+        pad = 0.04 * (hi - lo)
+        lo, hi = lo - pad, hi + pad
+        ax.set_ylim(lo, hi)
+        _style_ax(ax, _data_ticks(lo, hi), r'$d^{\mathrm{prior},s}(t)$')
+        ax.axvline(0, color='#57C1EB', lw=1.4)
+        ax.set_xticks([0, 50, 100, 150])
+        ax.legend(frameon=False, fontsize=8, loc='upper left', handlelength=1.8,
+                  bbox_to_anchor=(1.02, 1))
+        _xlabel(fig, 135, 140)
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'prior_SCunion_M_{args.move_rule}', dpi=200)
+        plt.close(fig)
+    (fdir / f'prior_SCunion_M_{args.move_rule}.json').write_text(
+        json.dumps(summary, indent=1, ensure_ascii=False))
+    print(json.dumps({k: v for k, v in summary.items() if k != 'members'}, indent=1,
+                     ensure_ascii=False), len(groups[U]), 'clusters in union')
+
+
+def cmd_choice_sc(args):
+    """Choice sensitivity (choice L vs R within stim x act block; stim 0-150 ms,
+    move -150-0 ms) of the S and C groups of the stage RM selection, overlaid;
+    distance minus shuffle mean with the shuffle band."""
+    odir = stage_dir(args.out, 'RM') / _select_name(args)
+    _, members = _rm_members(odir, args.move_rule)
+    pop = np.load(stage_dir(args.out, 'RM') / 'population.npy', allow_pickle=True).item()
+    groups, tag = _sc_groups(members, args.disjoint)
+    curves = {n: {L: _choice_trace(_rm_group(pop, n, cl), ANALYSES[n]['win'])
+                  for L, cl in groups.items()} for n in ('choice_stim', 'choice_move')}
+    fdir = fig_dir(args.out) / _select_name(args)
+    fdir.mkdir(parents=True, exist_ok=True)
+    with plt.rc_context(FIG4_RC):
+        fig = plt.figure(figsize=(490 / 72, 215 / 72))
+        fig.patch.set_facecolor('white')
+        ov = _overlay(fig)
+        _choice_axes(fig, curves, SC_COLORS)
+        for i, L in enumerate(groups):
+            _badge(ov, 84 + 22 * i, 58, L)
+        _place_ylabels(fig)
+        savefig_svg_png(fig, fdir / f'choice_S_vs_C_{args.move_rule}{tag}', dpi=200)
+        plt.close(fig)
+    summary = {'move_rule': args.move_rule, 'members': groups,
+               'groups': {n: {L: {'n_median': v['n'], 'p_mean': v['p_mean'],
+                                  'amp': float(v['y'].max()), 'mean': float(v['y'].mean())}
+                              for L, v in c.items()} for n, c in curves.items()}}
+    (fdir / f'choice_S_vs_C_{args.move_rule}{tag}.json').write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary['groups'], indent=1))
 
 
 def cmd_rm_report(args):
@@ -1700,7 +2267,8 @@ def cmd_rm_report(args):
         for sp in ('top', 'right'):
             ax.spines[sp].set_visible(False)
     fig.tight_layout()
-    savefig_svg_png(fig, odir / f'clusters_overview_{args.move_rule}')
+    fdir = fig_dir(args.out) / 'select_rm'
+    savefig_svg_png(fig, fdir / f'clusters_overview_{args.move_rule}')
     plt.close(fig)
 
     pop = np.load(sdir / 'population.npy', allow_pickle=True).item()
@@ -1749,16 +2317,16 @@ def cmd_rm_report(args):
     axs[0, 0].set_ylabel('distance − shuffle mean')
     axs[1, 0].set_ylabel('distance − shuffle mean')
     fig.tight_layout()
-    savefig_svg_png(fig, odir / f'group_curves_{args.move_rule}')
+    savefig_svg_png(fig, fdir / f'group_curves_{args.move_rule}')
     plt.close(fig)
     out = {'move_rule': args.move_rule, 'members': members, 'stats': stats}
-    (odir / f'group_stats_{args.move_rule}.json').write_text(json.dumps(out, indent=1))
+    (fdir / f'group_stats_{args.move_rule}.json').write_text(json.dumps(out, indent=1))
     for name, v in stats.items():
         for g, st in v.items():
             extra = ''.join(f" {k} {st[k]:.4f}" for k in ('offset', 'p_offset', 'gain', 'p_gain')
                             if k in st)
             print(f"{name:12s} {g} p_mean {st['p_mean']:.4f} excess {st['excess_mean']:.4f}{extra}")
-    print('wrote', odir)
+    print('wrote', fdir)
 
 
 def main():
@@ -1771,8 +2339,19 @@ def main():
                      ('select-cm', cmd_select_cm),
                      ('choice-selected', cmd_choice_selected),
                      ('panel-e-sel', cmd_panel_e_sel),
+                     ('pass-types', cmd_pass_types),
                      ('rm-types', cmd_rm_types), ('select-rm', cmd_select_rm),
-                     ('rm-report', cmd_rm_report), ('fig45-rm', cmd_fig45_rm)):
+                     ('rm-report', cmd_rm_report), ('fig45-rm', cmd_fig45_rm),
+                     ('stim-sc', cmd_stim_sc), ('choice-sc', cmd_choice_sc),
+                     ('stim-s-only', cmd_stim_s_only),
+                     ('choice-s-only', cmd_choice_s_only),
+                     ('stim-s-all', cmd_stim_s_all),
+                     ('choice-s-group', cmd_choice_s_group),
+                     ('stim-s-split', cmd_stim_s_split),
+                     ('prior-s-split', cmd_prior_s_split),
+                     ('prior-sc-union', cmd_prior_sc_union),
+                     ('prior-m-split', cmd_prior_m_split),
+                     ('prior-move-split', cmd_prior_move_split)):
         p = sub.add_parser(name)
         p.add_argument('--out', type=Path, default=OUT)
         p.add_argument('--cell-types', type=Path, default=None)
@@ -1784,22 +2363,45 @@ def main():
             p.add_argument('--s-cell-p', type=float, default=None,
                            help='S_cell = uncorrected S_stim p below this (no BH)')
         if name == 'fig45':
-            p.add_argument('--fig-dir', type=Path, default=PAPER_FIGS / 'fig45')
+            p.add_argument('--fig-dir', type=Path, default=PAPER_FIG45)
+        if name == 'pass-types':
+            p.add_argument('--uuids', type=Path, default=SP_UUIDS)
         if name == 'select-cm':
             p.add_argument('--p', type=float, default=0.01)
             p.add_argument('--dst', type=Path, default=None)
         if name == 'panel-e-sel':
-            p.add_argument('--fig-dir', type=Path, default=None, help='default <out>/fig45')
+            p.add_argument('--fig-dir', type=Path, default=None, help='default fig_dir(<out>)')
         if name == 'choice-selected':
             p.add_argument('--fig-dir', type=Path, default=None,
-                           help='default <out>/choice_selected')
-        if name in ('select-rm', 'fig45-rm'):
+                           help='default fig_dir(<out>)/choice_selected')
+        if name in ('select-rm', 'fig45-rm', 'stim-sc', 'choice-sc', 'stim-s-only',
+                    'choice-s-only', 'stim-s-all',
+                    'choice-s-group', 'stim-s-split',
+                    'prior-s-split', 'prior-sc-union', 'prior-m-split',
+                    'prior-move-split'):
             p.add_argument('--s-test', choices=list(SELECT_DIRS), default='S_stim')
-        if name in ('rm-report', 'fig45-rm'):
+            p.add_argument('--early-choice', choices=['run', 'bh80'], default='run',
+                           help='S early-choice cut: run of 5 bins, or 0-80 ms mean test BH')
+            p.add_argument('--s-only', action='store_true',
+                           help='S = S clusters that are not C or M (late_mean)')
+        if name in ('rm-report', 'fig45-rm', 'stim-sc', 'choice-sc', 'stim-s-only',
+                    'choice-s-only', 'stim-s-all',
+                    'choice-s-group', 'stim-s-split',
+                    'prior-s-split', 'prior-sc-union', 'prior-m-split',
+                    'prior-move-split'):
             p.add_argument('--move-rule', choices=MOVE_RULES, default='late_mean')
+        if name in ('stim-sc', 'choice-sc'):
+            p.add_argument('--disjoint', action='store_true',
+                           help='S only (not C, not M), S∩C and C only')
+        if name == 'fig45-rm':
+            p.add_argument('--s-prior', choices=['prior_stim', 'prior_stim80', 'S_prior'],
+                           default='prior_stim80', help='S curve of panels c and e')
+            p.add_argument('--final', action='store_true',
+                           help='paper page: 150 ms S in c, S splits in b / c, S u C in d, '
+                                'raw distances in b (_final)')
         if name == 'choice-clusters':
             p.add_argument('--fig-dir', type=Path, default=None,
-                           help='default <out>/choice_clusters')
+                           help='default fig_dir(<out>)/choice_clusters')
         if name == 'compute':
             p.add_argument('--shard', type=int, default=0)
             p.add_argument('--n-shards', type=int, default=1)

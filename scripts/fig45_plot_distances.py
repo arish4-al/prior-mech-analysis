@@ -31,7 +31,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 
-from fig45_common import (COLORS, DMN_RES, load_stacked, pairs_for_vers,
+from fig45_common import (COLORS, DMN_RES, PAPER_FIG45, load_stacked, pairs_for_vers,
                           normalized_distance, savefig_svg_png)
 
 OFFSET_WINDOW = 5      # bins used for the early-offset test (stim side)
@@ -73,7 +73,8 @@ def distance_stats(mean_distance, stacked_controls, alpha=0.05):
     gm = r_gain.mean(1)
     p_gain = float(np.mean(gm >= gm[0]))
     amp = distances.max(1) - distances.min(1)
-    p_per_time = np.mean(stacked_controls >= mean_distance[None], axis=0)
+    p_per_time = ((1 + np.sum(stacked_controls >= mean_distance[None], axis=0))
+                  / (1 + len(stacked_controls)))
     return dict(p_mean=p_mean, p_offset=p_offset, p_gain=p_gain,
                 offset=float(offset), amp=float(amp[0]),
                 p_amp=float(np.mean(amp >= amp[0])),
@@ -185,12 +186,12 @@ def main():
     ap.add_argument('--types', nargs='+',
                     default=['integrator', 'move_init_movement', 'stim_res'])
     ap.add_argument('--tag', required=True,
-                    help='output subdir: <root>/fig45/<tag> for the 2025 res dir, '
+                    help='output subdir: paper_figs/fig45/<tag> for the 2025 res dir, '
                          'else <root>/plots/<tag>')
     args = ap.parse_args()
 
     pairs = pairs_for_vers(args.vers)
-    out_dir = (args.root / 'fig45' / args.tag if args.root.resolve() == DMN_RES.resolve()
+    out_dir = (PAPER_FIG45 / args.tag if args.root.resolve() == DMN_RES.resolve()
                else args.root / 'plots' / args.tag)
     ds = {rt: load_stacked(args.vers, rt, args.root) for rt in args.types}
     summary = {'vers': args.vers, 'root': str(args.root), 'types': {}}

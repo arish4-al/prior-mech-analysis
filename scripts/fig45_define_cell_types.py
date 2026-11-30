@@ -28,8 +28,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import PowerNorm
 
-from fig45_common import (CELL_TYPES, CLUSTERS_TABLE, DMN_RES, NEW_STACK, OUT_ROOT, TYPES_DIR,
-                          savefig_svg_png)
+from fig45_common import (CELL_TYPES, CLUSTERS_TABLE, DMN_RES, NEW_STACK, OUT_ROOT, PAPER_FIG45,
+                          TYPES_DIR, savefig_svg_png)
 
 OLD_TYPE_FILES = {
     'stim_res': 'concat_block_pairs_act_normFalse_shuffleTrue_stim_res.npy',
@@ -41,6 +41,7 @@ OLD_TYPE_FILES = {
 TYPE_COLORS = {'stim_res': '#57C1EB', 'vis_subset0': 'navy', 'integrator': 'goldenrod',
                'move_init': 'tomato', 'movement': 'darkred'}
 OUT = OUT_ROOT / 'cvTrue'
+FIG = PAPER_FIG45 / 'cell_types'  # figures; tables stay in OUT
 
 
 def load_new(keys=('uuids', 'pid', 'ids', 'isort', 'rm_labels', 'len',
@@ -185,14 +186,14 @@ def plot_cluster_means(new, rows, out_dir, clusters, name):
 
 
 def cmd_rasters(args):
-    (OUT / 'cluster_id').mkdir(parents=True, exist_ok=True)
+    (FIG / 'cluster_id').mkdir(parents=True, exist_ok=True)
     new = load_new()
     rows = cluster_table(new, load_old_types())
     ranges = [tuple(map(int, s.split('-'))) for s in args.ranges]
-    plot_cluster_rasters(new, rows, OUT, [(a, b + 1) for a, b in ranges])
+    plot_cluster_rasters(new, rows, FIG, [(a, b + 1) for a, b in ranges])
     clusters = sorted({c for a, b in ranges for c in range(a, b + 1)})
-    plot_cluster_means(new, rows, OUT, clusters, args.name)
-    print('wrote', OUT / 'cluster_id')
+    plot_cluster_means(new, rows, FIG, clusters, args.name)
+    print('wrote', FIG / 'cluster_id')
 
 
 REVIEW_COLORS = {'integrator': 'goldenrod', 'move_init': 'tomato', 'move': 'darkred',
@@ -243,15 +244,15 @@ def cmd_review(args):
     fig.suptitle('concat_cvTrue picks: ' + ', '.join(
         f'{t} ({REVIEW_COLORS[t]}, n={n})' for t, n in counts.items()), fontsize=12)
     fig.tight_layout()
-    (OUT / 'plots').mkdir(parents=True, exist_ok=True)
-    savefig_svg_png(fig, OUT / 'plots' / 'review_C_M_picks', dpi=150)
+    FIG.mkdir(parents=True, exist_ok=True)
+    savefig_svg_png(fig, FIG / 'review_C_M_picks', dpi=150)
     plt.close(fig)
-    print('wrote', OUT / 'plots' / 'review_C_M_picks.png')
+    print('wrote', FIG / 'review_C_M_picks.png')
 
 
 def cmd_overlap(args):
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / 'cluster_id').mkdir(exist_ok=True)
+    (FIG / 'cluster_id').mkdir(parents=True, exist_ok=True)
     new = load_new()
     lab_sorted = new['rm_labels'][new['isort']]
     assert np.all(np.diff(lab_sorted) >= 0), 'rm_labels not monotonic along isort'
@@ -261,14 +262,14 @@ def cmd_overlap(args):
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    plot_enrichment(rows, OUT)
+    plot_enrichment(rows, FIG)
     sug = suggest(rows, old, set(new['uuids']))
     (OUT / 'suggested_clusters.json').write_text(json.dumps(sug, indent=2))
     print(json.dumps(sug, indent=2))
     if not args.no_rasters:
         n = int(new['rm_labels'].max()) + 1
         step = 20
-        plot_cluster_rasters(new, rows, OUT,
+        plot_cluster_rasters(new, rows, FIG,
                              [(a, min(a + step, n)) for a in range(0, n, step)])
     print('wrote', OUT)
 
