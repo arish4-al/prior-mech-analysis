@@ -4,7 +4,8 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
-#SBATCH -p pi_fiete
+#SBATCH -p mit_preemptable
+#SBATCH --requeue
 #SBATCH --time=6:00:00
 #SBATCH --mail-user=arily
 #SBATCH --mail-type=FAIL
