@@ -1062,6 +1062,6 @@ Same as stage SP, on the sparse (25 clusters, no 54) and dense (22–28) units t
 - Details and cell counts: `bwm_dmn/journals/SEQ_TORNADO_SENSITIVITY.md` section 5.
 
 ```bash
-ONLY_STAGE=SO N_SHARDS_B=8 OUT=$ONE_CACHE_DIR/dmn/res/fig45/cvTrue/sensitivity_standard_oddeven625 \
+ONLY_STAGE=SO N_SHARDS_B=8 OUT=/orcd/data/fiete/001/om2/arily/int-brain-lab/ONE/alyx/dmn/res/fig45/cvTrue/sensitivity_standard_oddeven625 \
   CELL_TYPES_B=$PWD/data/fig45/cell_types_oddeven_pass.npy bash scripts/submit_fig45_sensitivity.sh
 ```
