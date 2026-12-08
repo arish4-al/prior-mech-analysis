@@ -8,7 +8,8 @@
 # with stimint / rm22-rm28 / integrator / move_all), manifold/insertion_cache
 # and bwm_tables/trials.pqt under ONE_CACHE_DIR.
 #
-# Override: N_SHARDS=8 MEM_SHARD=8G PARTITION=mit_preemptable Q=0.05 \
+# Default partition mit_preemptable with --requeue (compute shards resume from their acc checkpoint).
+# Override: N_SHARDS=8 MEM_SHARD=8G PARTITION=pi_fiete Q=0.05 \
 #   bash scripts/submit_fig45_sensitivity.sh
 #
 # One extra stage only (no A / select), with its cell-type file:
@@ -43,7 +44,7 @@ CPUS_SHARD="${CPUS_SHARD:-2}"
 NRAND="${NRAND:-2000}"
 PRIOR="${PRIOR:-act}"
 Q="${Q:-0.05}"
-PARTITION="${PARTITION:-pi_fiete}"
+PARTITION="${PARTITION:-mit_preemptable}"  # sbatch_defaults.sh adds --requeue
 # shellcheck disable=SC1091
 source "$REPO_DIR/scripts/sbatch_defaults.sh"
 
