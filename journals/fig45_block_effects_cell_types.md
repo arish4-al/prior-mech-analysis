@@ -1053,3 +1053,15 @@ All of this is stage RM / late_mean, no new compute. Figures are in `<oa>/manifo
 ONLY_STAGE=SP N_SHARDS_B=8 OUT=$ONE_CACHE_DIR/dmn/res/fig45/cvTrue/sensitivity_standard_seqpass \
   CELL_TYPES_B=$PWD/data/fig45/cell_types_seq_pass.npy bash scripts/submit_fig45_sensitivity.sh
 ```
+
+## 2026-12-08 — stage SO: stim / choice sensitivity of the bwm_dmn ±6.25 ms odd/even passing cells (set up, not run)
+
+Same as stage SP, on the sparse (25 clusters, no 54) and dense (22–28) units that pass the ±6.25 ms odd/even test (`bwm_dmn/reports/SEQ_DETECT_ODDEVEN_REPORT.md`): pooled run (`*_pass` / `*_fail`) and ≥ 1 of six trial types (`*_upass` / `*_ufail`), 8 types.
+- `bwm_dmn/seq_oddeven_pass_uuids.py` → `<oa>/dmn/res/seq_detect_pooled/oddeven_w6.25_pass_uuids.json`; `fig45_sensitivity.py pass-types --stage SO` → `data/fig45/cell_types_oddeven_pass.npy`. `pass-types` now takes `--stage SP|SO` (default SP, unchanged).
+- Smoke test: 3 cached insertions, nrand 200, 0 failures; pass + fail = upass + ufail exactly.
+- Details and cell counts: `bwm_dmn/journals/SEQ_TORNADO_SENSITIVITY.md` section 5.
+
+```bash
+ONLY_STAGE=SO N_SHARDS_B=8 OUT=$ONE_CACHE_DIR/dmn/res/fig45/cvTrue/sensitivity_standard_oddeven625 \
+  CELL_TYPES_B=$PWD/data/fig45/cell_types_oddeven_pass.npy bash scripts/submit_fig45_sensitivity.sh
+```

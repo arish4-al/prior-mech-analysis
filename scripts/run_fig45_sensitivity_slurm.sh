@@ -11,9 +11,9 @@
 #SBATCH -o fig45_sens_%x_%j.out
 
 # fig45_sensitivity.py on ORCD (insertion cache + bwm_tables/trials.pqt).
-#   STEP=compute STAGE=A|B|BS|CL|CS|RM|RS|SP SHARD_IDX N_SHARDS   one shard (checkpointed; requeue-safe;
+#   STEP=compute STAGE=A|B|BS|CL|CS|RM|RS|SP|SO SHARD_IDX N_SHARDS   one shard (checkpointed; requeue-safe;
 #                                                           RM / RS shards split clusters)
-#   STEP=stack   STAGE=A|B|BS|CL|CS|RM|RS|SP merge shards, plots, summary.json (RM: + select-rm)
+#   STEP=stack   STAGE=A|B|BS|CL|CS|RM|RS|SP|SO merge shards, plots, summary.json (RM: + select-rm)
 #   STEP=select                                 stage A -> stageB_cell_types.npy
 #   STEP=compare                                A + B -> compare/ (also run after stack B)
 # Env: NRAND, SEED, PRIOR (act), Q, OUT, CELL_TYPES, CELL_TYPES_B, SOURCE

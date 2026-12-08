@@ -20,6 +20,7 @@
 #     bash scripts/submit_fig45_sensitivity.sh
 #   (all 100 rastermap clusters as regions; shards split the clusters; stack runs select-rm)
 #   ONLY_STAGE=SP N_SHARDS_B=8 OUT=<new dir> CELL_TYPES_B=data/fig45/cell_types_seq_pass.npy  (pass-types first)
+#   ONLY_STAGE=SO N_SHARDS_B=8 OUT=<new dir> CELL_TYPES_B=data/fig45/cell_types_oddeven_pass.npy  (pass-types --stage SO first)
 #   ONLY_STAGE=RS N_SHARDS_B=20 OUT=<the RM dir> CELL_TYPES_B=data/fig45/cell_types_rm100.npy \
 #     bash scripts/submit_fig45_sensitivity.sh
 #   (S_stim_cb per cluster, stim L vs R within choice x act prior, 0-150 ms; then

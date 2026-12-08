@@ -146,6 +146,14 @@ SP_TYPES = ['seq_pass', 'seq_fail', 'tornado_pass', 'tornado_fail']
 SP_CELL_TYPES = TYPES_DIR / 'cell_types_seq_pass.npy'
 SP_UUIDS = Path.home() / ('Downloads/ONE/openalyx.internationalbrainlab.org/dmn/res/'
                           'seq_detect_pooled/pass_uuids.json')
+# bwm_dmn odd/even +-6.25 ms test (reports/SEQ_DETECT_ODDEVEN_REPORT.md): sparse
+# (25 sequence clusters, no 54) and dense (22-28) units that pass, pooled run
+# (pass / fail) or in >= 1 of the six trial types (upass / ufail)
+SO_TYPES = [f'{g}_{t}' for g in ('sparse', 'dense') for t in ('pass', 'fail', 'upass', 'ufail')]
+SO_CELL_TYPES = TYPES_DIR / 'cell_types_oddeven_pass.npy'
+SO_UUIDS = Path.home() / ('Downloads/ONE/openalyx.internationalbrainlab.org/dmn/res/'
+                          'seq_detect_pooled/oddeven_w6.25_pass_uuids.json')
+PASS_STAGES = {'SP': (SP_TYPES, SP_CELL_TYPES, SP_UUIDS), 'SO': (SO_TYPES, SO_CELL_TYPES, SO_UUIDS)}
 # stage -> analysis -> (population types, per-cell test pool or None)
 STAGES = {
     'A': {'S_stim': (['stimint'] + [f'rm{c}' for c in S_POOL_CLUSTERS], ['stimint']),
@@ -162,6 +170,7 @@ STAGES = {
     'RM': {name: (RM_TYPES, None) for name in RM_ANALYSES},
     'RS': {'S_stim_cb': (RM_TYPES, None)},
     'SP': {name: (SP_TYPES, None) for name in ('S_stim', 'choice_stim', 'choice_move')},
+    'SO': {name: (SO_TYPES, None) for name in ('S_stim', 'choice_stim', 'choice_move')},
 }
 # comparison figure: population -> (stage, label, colour, line style)
 COMPARE = {
@@ -1586,19 +1595,21 @@ def cmd_panel_e_sel(args):
 
 
 def cmd_pass_types(args):
-    """Stage SP types from bwm_dmn seq_pass_uuids.py (pass_uuids.json), with the
-    per-cell fields of the rm100 types."""
-    wanted = json.loads(Path(args.uuids).read_text())
+    """Stage SP / SO types from bwm_dmn seq_pass_uuids.py (pass_uuids.json) /
+    seq_oddeven_pass_uuids.py, with the per-cell fields of the rm100 types."""
+    names, dst, default_uuids = PASS_STAGES[args.stage]
+    src = args.uuids or default_uuids
+    wanted = json.loads(Path(src).read_text())
     _, ct_raw = load_cell_types(RM_CELL_TYPES)
-    types = subset_types(ct_raw, {t: set(wanted[t]) for t in SP_TYPES})
-    for t in SP_TYPES:
+    types = subset_types(ct_raw, {t: set(wanted[t]) for t in names})
+    for t in names:
         n, m = len(wanted[t]), len(types[t]['uuids'])
         print(t, m, 'of', n, 'cells,', len(set(types[t]['pid'])), 'insertions')
         if m != n:
             raise KeyError(f'{t}: {n - m} uuids not in {RM_CELL_TYPES}')
-    out = {'source': str(args.uuids), 'types': types, 'insertions': ct_raw['insertions']}
-    save_atomic(out, SP_CELL_TYPES)
-    print('wrote', SP_CELL_TYPES)
+    out = {'source': str(src), 'types': types, 'insertions': ct_raw['insertions']}
+    save_atomic(out, dst)
+    print('wrote', dst)
 
 
 def cmd_rm_types(args):
@@ -2365,7 +2376,8 @@ def main():
         if name == 'fig45':
             p.add_argument('--fig-dir', type=Path, default=PAPER_FIG45)
         if name == 'pass-types':
-            p.add_argument('--uuids', type=Path, default=SP_UUIDS)
+            p.add_argument('--stage', choices=list(PASS_STAGES), default='SP')
+            p.add_argument('--uuids', type=Path, default=None, help='default: the json of --stage')
         if name == 'select-cm':
             p.add_argument('--p', type=float, default=0.01)
             p.add_argument('--dst', type=Path, default=None)
