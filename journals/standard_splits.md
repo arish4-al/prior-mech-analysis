@@ -169,3 +169,47 @@ At |c| > 0 the split also contains the stimulus side.
 
 Dry run: 7 local insertions, `SLURM_JOB_ID=test`, 0 HTTP requests; counts match
 the cached trial tables. Stubbed `sbatch`: 20 shards and 5 finalize jobs.
+
+## 2026-12-13 — act prior L vs R by contrast, early stim 0–80 ms (5 splits; wired, not run)
+
+Question: is the early-stim prior effect different at low and high contrast?
+The July per-contrast prior runs ([prior modulation by contrast](prior_modulation_by_contrast.md))
+were not on the standard path: they used the masked-then-kernel act prior, the
+choice × feedback (f1/f2) stratum, 0–150 ms, `res/new`, and no count matching.
+Nothing in this catalog split the prior by contrast before this entry.
+
+Preset `act_prior_bycontrast`; `--standard-act-prior`; output `res_standard/{split}.npy`.
+
+| Splits | Align / window | What is contrasted | Contrast | Stratum | Null |
+|---|---|---|---|---|---|
+| `act_block_duringstim80_{l,r}_lowc` | stimOn, 0–80 ms | act prior L vs R | shown side \|c\| ∈ {0.0625, 0.125} | stim side | prior labels permuted within each \|c\| |
+| `act_block_duringstim80_{l,r}_highc` | stimOn, 0–80 ms | act prior L vs R | shown side \|c\| ∈ {0.25, 1} | stim side | prior labels permuted within each \|c\| |
+| `act_block_duringstim80_zeroc` | stimOn, 0–80 ms | act prior L vs R | \|c\| = 0, both nominal sides | none | plain permutation |
+
+Rows: the standard pipeline (α=0.2 kernel on the full session → mask → drop
+true 0.5), then the contrast filter, then `min_trials_per_side=5`, nrand 2000.
+
+Count matching (low/high only): per insertion, stim side and prior side, both bins are
+subsampled without replacement to min(n_low, n_high). This uses one seed per
+eid × stim side, so the low and high splits see the same counts and the same
+insertions pass `min5`. Usually the high bin is the one cut. In
+`56956777_probe00` stim L, the prior-R side is cut to 10 in both bins (low had 12).
+c = 0 is not matched to anything.
+
+The window is a real 0–80 ms window (`SHORT_DURINGSTIM_WINDOW_S`), not the
+prefix of a 150 ms run, so p and amplitude come from 80 ms only.
+
+Dry run (scratch copy of the 7 local insertions, `SLURM_JOB_ID=test`,
+`BLOCK_ALYX=1`, nrand 20):
+- 0 HTTP requests.
+- `--list-splits` gives the 5 names, all with window [0, 0.08], and none of them parses as a trailing contrast.
+- Counts match a direct recount from the cached tables. For `56956777_probe00`, prior L/R is 20/10 in stim L (both bins) and 11/32 in stim R (both bins); c = 0 is 8/9.
+- The low and high splits always had equal counts, and failed `min5` together (`4364a246` stim L: 26/4).
+- Each null draw kept the number of prior-L labels at every \|c\| (200 draws).
+- The run stopped at the 8th insertion because its spikes are not on disk (`ALFObjectNotFound`), as designed for offline jobs.
+
+Stubbed `sbatch` (`PRESET=act_prior_bycontrast`, `submit_standard_fig2_orcd.sh`): 20 shard jobs and 5
+finalize jobs, all `mit_preemptable --requeue`, `STANDARD_ACT_PRIOR=1`.
+
+These splits raise if `--session-shuffle-null` or an action-kernel null is set: those paths return before the contrast bins and the count matching.
+Committed alone, without other sessions' uncommitted edits to `block_analysis_allsplits.py` and `run_goal2_splits.py`, and tested that way: HEAD plus these changes only, in an exported tree. The counts matched the working-tree run, there were 0 HTTP requests, and finalize pooled 6 / 7 / 6 / 7 / 5 insertions (l_lowc, r_lowc, l_highc, r_highc, zeroc). HEAD's `submit_standard_fig2_orcd.sh` with stubbed `sbatch`: 25 jobs, `--partition=mit_preemptable --requeue`.

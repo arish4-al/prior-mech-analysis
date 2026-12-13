@@ -215,6 +215,10 @@ PRESETS = {
     # Choice L vs R at each |contrast|, no stratum, 150 ms before movement.
     # Run with --standard-act-prior (standard rows); plain choice shuffle.
     'choice_unsplit_bycontrast': list(ba.CHOICE_UNSPLIT_BYCONTRAST_SPLITS),
+    # Act prior L vs R, stimOn 0-80 ms: low {0.0625, 0.125} vs high
+    # {0.25, 1} per stim side (count-matched, null within |c|), plus |c|=0
+    # with no stratum. Run with --standard-act-prior.
+    'act_prior_bycontrast': list(ba.ACT_PRIOR_BYCONTRAST_SPLITS),
     'choice_lr_session_null_all': (
         CHOICE_DURINGCHOICE_ACT + CHOICE_DURINGSTIM_ACT
     ),
