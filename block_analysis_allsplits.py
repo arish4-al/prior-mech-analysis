@@ -1075,6 +1075,20 @@ def _iti_pseudosession_prior_left(split, pleft, stim_side=None, choice=None):
     return _block_null_prior_left(split, ch[keep], None)
 
 
+def _iti_full_label_pos(trials):
+    '''Full-session rows the ITI labels are read from, and the session length.
+
+    Standard path only (``apply_standard_act_prior`` writes ``_full_pos``).
+    True-block ITI reads the previous kept row (``_label_pos``); act / Bayes
+    read the trial's own row. Returns ``(None, None)`` off the standard path.
+    '''
+    if '_full_pos' not in trials:
+        return None, None
+    col = '_label_pos' if '_label_pos' in trials else '_full_pos'
+    pos = trials[col].to_numpy(dtype=int)
+    return pos, int(np.asarray(trials['_n_full'])[0])
+
+
 def _apply_true_block_iti_previous_trial_label(trials):
     '''Label stimOn[t] ITI with ``probabilityLeft[t-1]``; drop trial 0.
 
@@ -1090,6 +1104,9 @@ def _apply_true_block_iti_previous_trial_label(trials):
              else np.asarray(pleft, dtype=float))
     out = trials.iloc[1:].copy()
     out['probabilityLeft'] = pleft[:-1]
+    if '_full_pos' in trials:
+        # The label comes from the previous kept row; nulls read it there.
+        out['_label_pos'] = trials['_full_pos'].to_numpy(dtype=int)[:-1]
     return out.reset_index(drop=True)
 
 
@@ -1644,13 +1661,25 @@ def configure_standard_output_dirs(cache_dir=None):
 
 
 def _standard_act_pack(full):
-    '''Action-kernel labels on a full session, including masked and 0.5 trials.'''
+    '''Subjective-prior labels on a full session, including masked and 0.5 trials.
+
+    Action kernel (α=0.2) on the full choice sequence, and the Bayes-optimal
+    prior on the full stimulus-side sequence (Findling et al. compute
+    ``optimal_Bayesian`` on the full SessionLoader table and mask afterwards).
+    '''
     choice = full['choice'].to_numpy(dtype=float)
     cont, binary = action_kernel_priors(alpha, list(choice))
+    stim_is_left = ~np.isnan(full['contrastLeft'].to_numpy(dtype=float))
+    # No-choice trials (choice 0 / NaN) hold the belief, as in Findling.
+    has_choice = np.isin(choice, (-1.0, 1.0))
+    b_cont, b_bin = bayesian_priors(stim_is_left, update=has_choice)
     return {
         'index': np.asarray(full.index),
         'continuous': np.asarray(cont, dtype=float),
         'binary': np.asarray(binary, dtype=float),
+        'bayes_continuous': np.asarray(b_cont, dtype=float),
+        'bayes_binary': np.asarray(b_bin, dtype=float),
+        'bayes_hold_nochoice': True,
         'true_pleft': full['probabilityLeft'].to_numpy(dtype=float),
     }
 
@@ -1662,7 +1691,8 @@ def attach_standard_act_prior(cache):
     the unmasked ``load_trials_and_mask`` table, so later splits can look up
     labels without recomputing the kernel.
     '''
-    if cache.get('standard_act') is not None:
+    pack = cache.get('standard_act')
+    if pack is not None and pack.get('bayes_hold_nochoice'):
         return cache
     eid = cache.get('eid')
     if eid is None:
@@ -1687,11 +1717,20 @@ def apply_standard_act_prior(trials, pack):
     out['true_priors'] = np.asarray(pack['true_pleft'], dtype=float)[pos]
     out['act_priors'] = np.asarray(pack['continuous'], dtype=float)[pos]
     out['probabilityLeft'] = np.asarray(pack['binary'], dtype=float)[pos]
+    if 'bayes_binary' in pack:
+        out['bayes_priors'] = np.asarray(
+            pack['bayes_continuous'], dtype=float)[pos]
+        out['_bayes_binary'] = np.asarray(pack['bayes_binary'], dtype=float)[pos]
+    # Row in the full session and its length: ITI nulls draw labels on the
+    # full session, then keep these rows (same thinning as the real labels).
+    out['_full_pos'] = pos.astype(int)
+    out['_n_full'] = int(len(pack['index']))
     keep = ~np.isclose(out['true_priors'].to_numpy(dtype=float), 0.5)
     return out.loc[keep]
 
 
-def _null_labels(split, ntr, dx, choices=None, strata=None):
+def _null_labels(split, ntr, dx, choices=None, strata=None,
+                 iti_pos=None, n_full=None):
     '''One boolean trial label vector for a null draw.
 
     ``choices``: choice (±1) in temporal trial order (same as sorted dx[:,1]).
@@ -1703,7 +1742,14 @@ def _null_labels(split, ntr, dx, choices=None, strata=None):
     ``*block_only*`` uses ``generate_pseudo_blocks`` (0.8/0.2 runs), including
     the standard pipeline's ``act_block_only``. Every other split permutes
     the observed labels.
+
+    ``iti_pos`` / ``n_full`` (standard path): the pseudo blocks span the full
+    session and are read at the kept rows, in temporal order, so mask gaps
+    shorten the null's runs as they do the real labels'.
     '''
+    if 'block_only' in split and iti_pos is not None:
+        pb = np.asarray(generate_pseudo_blocks(int(n_full), first5050=0))
+        return np.isclose(pb[np.asarray(iti_pos, dtype=int)], 0.8)
     if 'block_only' in split:
         if _is_true_block_iti_split(split):
             # Observed labels are pLeft[t-1] on ntr trials (first dropped).
@@ -1770,7 +1816,7 @@ def _region_perm_metrics(m0, m1, v0, v1, b, half1, half2, ys, reg_mask):
 
 def _compute_control_D(b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
                        null_batch_size=NULL_BATCH_SIZE, choices=None,
-                       strata=None):
+                       strata=None, iti_pos=None, n_full=None):
     '''
     Batched null loop: one full-tensor mean/var per null, then regional metrics.
     Matches original loop order (perm outer, region inner) without materialising
@@ -1809,7 +1855,8 @@ def _compute_control_D(b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
     for batch_start in range(0, nrand, null_batch_size):
         batch_end = min(batch_start + null_batch_size, nrand)
         for _ in range(batch_start, batch_end):
-            ys = _null_labels(split, ntr, dx, choices=choices, strata=strata)
+            ys = _null_labels(split, ntr, dx, choices=choices, strata=strata,
+                              iti_pos=iti_pos, n_full=n_full)
             label_perms.append(ys)
             _append_perm(
                 b[ys].mean(axis=0), b[~ys].mean(axis=0),
@@ -2962,10 +3009,23 @@ def _compute_control_D_actkernel_block(
         n_pseudo = _iti_pseudosession_n_trials(split, trials, len_factor)
     else:
         n_pseudo = len(trials)
+    # Standard ITI: a pseudo-session as long as the real one, prior on all of
+    # it, then read at the real kept rows (mask + 0.5 drop), not a contiguous
+    # window of n_elig trials.
+    iti_pos_e = None
+    if mode == 'unconstrained' and standard_act_prior:
+        iti_pos, n_full = _iti_full_label_pos(trials)
+        if iti_pos is None:
+            raise RuntimeError(
+                f'standard ITI pseudo-session [{split}]: no full-session rows')
+        iti_pos_e = iti_pos[elig_idx]
+        n_pseudo = n_full
     fit_mode = fit.get('mode') if fit is not None else 'none'
     fit_params = (np.asarray(fit['params'], dtype=float) if fit is not None
                   else np.array([]))
-    if mode == 'unconstrained':
+    if mode == 'unconstrained' and iti_pos_e is not None:
+        stream_tag = 'unstratified ITI, full session then real kept rows'
+    elif mode == 'unconstrained':
         stream_tag = 'unstratified ITI'
     elif mode == 'strat' and standard_act_prior:
         stream_tag = 'full-session kernel, then drop 0.5'
@@ -3032,7 +3092,15 @@ def _compute_control_D_actkernel_block(
         gen_at_factor += n_gen
 
         for i in range(n_rows):
-            if mode == 'unconstrained':
+            if mode == 'unconstrained' and iti_pos_e is not None:
+                if _is_true_block_iti_split(split):
+                    full_l = np.isclose(pleft_mat[i], 0.8)
+                else:
+                    full_l = _block_null_prior_left(
+                        split, None if ch_mat is None else ch_mat[i],
+                        None if side_mat is None else side_mat[i])
+                ys = np.asarray(full_l, dtype=bool)[iti_pos_e]
+            elif mode == 'unconstrained':
                 ch_i = None if ch_mat is None else ch_mat[i]
                 prior_l = _iti_pseudosession_prior_left(
                     split, pleft_mat[i],
@@ -3298,7 +3366,8 @@ def bayesian_priors(
         tau=BAYES_TAU,
         gamma=BAYES_GAMMA,
         min_len=BAYES_MIN_LEN,
-        max_len=BAYES_MAX_LEN):
+        max_len=BAYES_MAX_LEN,
+        update=None):
     '''
     IBL Bayes-optimal prior from stimulus history (Findling et al. Nature 2025
     SI §1.1.1 / behavior_models.OptimalBayesian).
@@ -3318,6 +3387,11 @@ def bayesian_priors(
         finite). Length T.
     tau, gamma, min_len, max_len : float / int
         Generative-model hyperparameters (IBL defaults).
+    update : array-like of bool, optional
+        False on trials that do not move the belief (no choice), as in
+        prior-localization ``optimal_Bayesian`` (``to_update = act != 0``):
+        a held trial adds neither its observation nor a block-length step,
+        so ``priors[t+1] == priors[t]``. Default: every trial updates.
 
     Returns
     -------
@@ -3330,6 +3404,11 @@ def bayesian_priors(
     T = len(stim_is_left)
     if T == 0:
         return np.array([]), np.array([])
+    if update is None:
+        update = np.ones(T, dtype=bool)
+    update = np.asarray(update, dtype=bool).reshape(-1)
+    if len(update) != T:
+        raise ValueError('update must have the same length as stim_is_left')
 
     # Hazard H(n) for current block length n in {1..max_len}.
     ns = np.arange(1, max_len + 1)
@@ -3352,7 +3431,7 @@ def bayesian_priors(
 
     priors = np.empty(T, dtype=float)
     for t in range(T):
-        if t >= 1:
+        if t >= 1 and update[t - 1]:
             g_new = np.zeros_like(g)
             for lp in range(max_len):
                 Hp = H[lp]
@@ -3382,6 +3461,8 @@ def bayesian_priors(
             p_b = g.sum(axis=0) / z
             priors[t] = float(np.dot(p_b, p_left_given_b))
 
+        if not update[t]:
+            continue  # hold: no observation, no transition into t+1
         # Incorporate observation s_t for next trial's g.
         p_obs = np.where(stim_is_left[t], p_left_given_b, 1.0 - p_left_given_b)
         g = g * p_obs[np.newaxis, :]
@@ -3676,12 +3757,15 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         else:
             trials = trials[mask]
     if standard_act_prior and cached is not None:
-        if cached.get('standard_act') is None:
-            attach_standard_act_prior(cached)
+        # No-op when the pack is current; refreshes packs from before the
+        # full-session Bayes prior was added.
+        attach_standard_act_prior(cached)
         trials = apply_standard_act_prior(trials, cached['standard_act'])
     # Bayes-optimal prior needs the full stimulus history (incl. 0.5 blocks).
     # Compute before dropping unbiased trials; labels are applied after.
-    if 'bayes' in split:
+    # Legacy path: this runs on the masked rows. The standard path already
+    # attached the full-session Bayes prior (before the mask) above.
+    if 'bayes' in split and not standard_act_prior:
         stim_is_left = ~np.isnan(trials['contrastLeft'].astype(float).values)
         bayes_cont, bayes_bin = bayesian_priors(stim_is_left)
         trials = trials.copy()
@@ -3694,6 +3778,13 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
     if (not standard_act_prior and 'block' in split
             and not is_choicestim_split(split)):
         trials = trials[trials['probabilityLeft']!=0.5] # remove trials without block bias
+    if (standard_act_prior and not _split_uses_act_prior(split)
+            and not _split_uses_bayes_prior(split)):
+        # True-block standard split: same rows as the act version (mask,
+        # then true 0.5 dropped), labelled with the task block. Before the
+        # ITI lag, which reads probabilityLeft.
+        trials = trials.copy()
+        trials['probabilityLeft'] = trials['true_priors']
     # ITI true-block: label the pre-stimOn[t] window with pLeft[t-1].
     # Act / Bayes already include trial t-1's observation in priors[t].
     if _is_true_block_iti_split(split):
@@ -3706,9 +3797,14 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         trials  = trials[~rm_trials]
         
     if standard_act_prior:
-        if not _split_uses_act_prior(split):
-            raise ValueError(
-                f'standard act prior is only for act splits, got {split}')
+        if _split_uses_bayes_prior(split):
+            if '_bayes_binary' not in trials:
+                raise RuntimeError(
+                    f'standard Bayes prior missing on trials for {split}')
+            # Full-session Bayes labels, already on the masked, 0.5-dropped
+            # rows; true_priors is the saved task block.
+            trials = trials.copy()
+            trials['probabilityLeft'] = trials['_bayes_binary'].values
     elif _split_uses_act_prior(split):
         # calculate action kernel prior to use for analysis
         trials['true_priors'] = trials['probabilityLeft']
@@ -4213,11 +4309,18 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         if null_strata_by_row is not None:
             strata_ord = np.round(
                 np.asarray(null_strata_by_row)[dx[order, 1].astype(int)], 4)
+        iti_pos_ord, n_full = None, None
+        if 'block_only' in split and standard_act_prior:
+            iti_pos, n_full = _iti_full_label_pos(trials)
+            if iti_pos is None:
+                raise RuntimeError(
+                    f'standard ITI null [{split}]: no full-session rows')
+            iti_pos_ord = iti_pos[dx[order, 1].astype(int)]
         D = _compute_control_D(
             b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
             null_batch_size=null_batch_size,
             choices=choices_ord if 'stim_block' in split else None,
-            strata=strata_ord,
+            strata=strata_ord, iti_pos=iti_pos_ord, n_full=n_full,
         )
         if excl_info is not None:
             D = dict(D)
@@ -6530,7 +6633,7 @@ def d_var_stacked_multi(splits, min_reg=min_reg, uperms_=False):
         # Calculate amplitude for controls
         amp_controls = [np.max(c) - np.min(c) for c in control_curves]
         # Calculate p-value
-        p_euc = np.mean(np.array(amp_controls) >= amp_real)
+        p_euc = (1 + np.sum(np.array(amp_controls) >= amp_real)) / (1 + len(amp_controls))
         # Latency: where does the real curve cross 0.7*max?
         d_euc = sum_real_curve - np.min(sum_real_curve)
         amp_euc = np.max(d_euc)
