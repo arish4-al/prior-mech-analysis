@@ -151,3 +151,21 @@ Checked against local alyx `manifold/res_standard/` and `res_standard/new/`. The
 | Sticky choice, 8 | **rerun needed**: only the Oct 16 copies exist, from the masked-table θ (10-19). |
 
 Figures 2 and 4 need nothing beyond the 28 finished shuffle splits.
+
+## 2026-12-13 — choice L vs R by contrast, no stratum (5 splits; wired, not run)
+
+For the neural bound check in [RT by contrast](rt_by_contrast.md) 12-13d.
+Preset `choice_unsplit_bycontrast`; plain shuffle; output
+`res_standard/{split}.npy`.
+
+| Splits | Align / window | What is contrasted | Contrast | Stratum |
+|---|---|---|---|---|
+| `choice_unsplit_duringchoice_{1.0,0.25,0.125,0.0625,0.0}` | firstMovement, 150 ms before | choice L vs R | \|c\| = shown side's contrast; at 0 both nominal sides | none |
+
+Rows: move-saturation mask, then true 0.5 dropped (the standard rows; no
+prior label is used), then the |c| filter, `min_trials_per_side=5`. Null:
+permutation of the choice labels inside that |c| (no stratum), nrand 2000.
+At |c| > 0 the split also contains the stimulus side.
+
+Dry run: 7 local insertions, `SLURM_JOB_ID=test`, 0 HTTP requests; counts match
+the cached trial tables. Stubbed `sbatch`: 20 shards and 5 finalize jobs.

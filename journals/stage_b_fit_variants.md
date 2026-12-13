@@ -671,6 +671,116 @@ Indices: g_i 6, g_m 7, d_i 8, d_m 9, g_s 12, d_s 13. Full tag: `stageB_hold_newS
 
 ---
 
+## 2026-11-12 — opt3 prior-gain arms and the oldrule s7 → opt3 fine-tune (fit 11-08, scored 11-12)
+
+*Written 2026-12-13 from the eval JSONs, the run reports and the gain-variants
+report. Neither the 11-08 setup nor the 11-12 results were journaled at the
+time; `model_time_step_refit.md` cites this entry.*
+
+**Aim.** Which prior modulations the opt3_latemean C/M + ungated 10-region S data need.
+The oldrule gain-variant arms (11-01 setup) were moved onto opt3. A fine-tune also tested whether
+oldrule s7 (Figure 5 at the time) improves on the opt3 targets.
+
+**Protocol (prior-gain arms).**
+- **Targets:** `fit_targets_integ/opt3_latemean`, ungated S prior.
+- **Warm start:** WEIGHTS_REL ∪ newSbin s56, `--stage1-hold-retinal`, `de_cma_local`.
+- **Fit settings:** m_pre_weight 3, window unset (~80 ms), stim×choice, seeds 7 12 34 45 89 101 303 333. Fits ran 11-08 at dt 2.0 ms.
+- **Frozen parameters:** filled with LOG_ZERO (`--freeze-hold` off).
+- **S prior in the loss:** included in every `full` arm, including `allgd0` (`include_stim` true), and absent only in `regular`.
+
+Tag `stageB_hold_newSbin56_mpre3_meancell_integ_opt3_latemean_<arm>`.
+
+**Fine-tune.** Tag `stageB_hold_newSbin56_integ_opt3_latemean_ftoldrule7_gmfree`.
+- **Start:** oldrule s7 (`weights_final_loss1p08_20261030-233409.json`).
+- **Search:** `cma_only`, restart seeds 89 7 12 45.
+- **Free:** W_mm, W_mi and all six g / d. Everything else is held at s7 (mask `0-1-3-4-10-11-14-15-16-17-18-19-20`).
+
+**Eval.**
+- **Protocol:** own α_w/β_w stimuli, draws 12345/1/2/3, m_pre_weight 1. Overall = traj + prior + `L_S`; no-S = overall − S prior.
+- **Ranking:** `regular` is ranked on no-S, all other arms on overall.
+- **Outputs:** `alyx/models/stageB_hold_newSbin56_integ_opt3_latemean_<arm>_eval_ownstim.json`, act-prior behaviour in each run dir, reference row `…_oldrule_s7_on_opt3_latemean_eval_ownstim.json`.
+- **Report:** `alyx/models/stageB_hold_newSbin56_integ_opt3_gainvariants_report/`.
+- **Discarded first pass:** the first 11-12 pass loaded the fits at develop's new 12.5/6 ms step and was wrong (s7 1.158 → 1.352). Those rows are in `alyx/models/bad_dt2p083_20261112/`. The kept rows were made at dt 2.0. On 11-14 they were confirmed exact after conversion to data time ([time step](model_time_step_refit.md) 11-14b).
+
+| arm | mask (frozen ≈ 0) | best seed | overall ± sd | no-S | median (ranked score) | traj (C / M) | S prior | C / M prior | `L_S` | psych / RT R² | g_i / d_i | g_s / d_s | RT R² > 0 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| oldrule s7, no refit (ref.) | — | s7 | 1.158 ± 0.113 | 0.992 | — | 0.457 (0.138 / 0.226) | 0.166 | 0.111 / 0.075 | 0.348 | 0.91 / 0.15 | 98.9 / 3.77 | ≈0 / 35.6 | — |
+| opt3 `full` (ref., 11-02) | none | s34 | 1.212 ± 0.083 | 1.005 | — (mean 1.502) | 0.435 (0.148 / 0.204) | 0.207 | 0.107 / 0.076 | 0.387 | 0.71 / −1.32 | 28.8 / ≈0 | ≈0 / 4.54 | 4/8 |
+| `ftoldrule7_gmfree` (4 restarts) | all but W_mm, W_mi, g, d | s7 | 1.158 ± 0.113 | 0.992 | 1.178 | = s7 | 0.166 | 0.111 / 0.075 | 0.348 | 0.91 / 0.15 | = s7 | = s7 | 4/4 |
+| `gs0gm0` | `7-9-12` (g_s, g_m, d_m) | s34 | 1.424 ± 0.092 | 1.189 | 1.636 | 0.358 (0.123 / 0.153) | 0.235 | 0.083 / 0.118 | 0.629 | 0.79 / 0.58 | 175 / 10.5 | ≈0 / 30.4 | 5/8 |
+| `regular` | `12-13` (g_s, d_s; no S prior in loss) | s7 | 1.458 ± 0.138 | **0.946** | 1.038 (no-S) | 0.374 (0.095 / 0.173) | 0.512 | 0.063 / 0.068 | 0.440 | 0.88 / 0.22 | 200 / 13.4 | 0 / 0 | 5/8 |
+| `gonly` | `8-9-13` (all d) | s45 | 2.535 ± 0.120 | 1.977 | 2.648 | 1.332 (0.409 / 0.820) | 0.559 | 0.101 / 0.122 | 0.422 | 0.97 / 0.36 | 85.9 / ≈0 | ≈0 / ≈0 | 7/8 |
+| `donly` | `6-7-12` (all g) | s34 | 1.564 ± 0.105 | 1.234 | 1.768 | 0.448 (0.162 / 0.180) | 0.330 | 0.292 / 0.087 | 0.407 | 0.75 / −0.54 | ≈0 / 22.1 | ≈0 / 26.7 | 2/8 |
+| `allgd0` | `6-7-8-9-12-13` (all g, d) | s333 | 2.727 ± 0.160 | 2.150 | 2.801 | 1.466 (0.451 / 0.904) | 0.578 | 0.203 / 0.058 | 0.422 | 0.64 / 0.06 | ≈0 / ≈0 | ≈0 / ≈0 | 7/8 |
+
+C / M prior = stim + move-aligned summed. g_m and d_m are ≈ 0 in every best seed here except s7 (g_m 0.27).
+
+**Findings.**
+- **The fine-tune found nothing better.** Restart s7 returned the s7 parameters unchanged (1.158): the held-out gate rejected every CMA step. Restarts s89 / s45 / s12 moved slightly and score 1.161 / 1.195 / 1.221. s7 stays the best fit on opt3, ahead of the best opt3 `full` s34 (1.212), but within one draw-sd.
+- **Offsets carry C and M.** With all d = 0 (`gonly`) or all g, d = 0 (`allgd0`), the C/M trajectory loss jumps from about 0.36–0.46 to 1.33–1.47 in every seed. Gains alone help little: `allgd0` is only about 0.2 worse than `gonly`.
+- **Without gains the fit holds, but the S prior and RT suffer.** In `donly` the best seed scores 1.564, its S prior is 0.33 (s7 0.166), and RT R² < 0 in 6 of 8 seeds.
+- **S needs a P → S path to show a prior effect.**
+  - `regular` (no S prior in loss) has the best no-S score of any fit (0.946; s7 0.992), but its S prior is 0.51–0.57 in every seed. Without P → S, S shows no prior effect.
+  - `gs0gm0` keeps part of the S prior through d_s (best 0.235). Its `L_S` is worse (0.629, S R² 0.46), and d_s ends ≈ 0 in 6 of 8 seeds.
+- **Overall:** the offsets (d_i, d_s) are needed for the C/M trajectories and the S prior. The P → S gain lowers the S prior further. g_m / d_m stay ≈ 0 wherever they are free, except in s7. This led to the 11-16 d_i / g_m arms (next entry).
+- **ITI carry-over check:** added to the report's folder later (`iti_carryover/`, 11-16). Its results are not covered here.
+
+---
+
+## 2026-11-17 — opt3 d_i / g_m arms; Figure 5 redrawn from `gs0dm0di0` s89
+
+*Written 2026-12-13 from the eval JSONs, the gain-variants report and the
+Figure 5 summary. The entry was cited by `fig5_res_standard.py` but had not
+been written. Why s89 was picked for Figure 5 over the arm's best-scoring
+neighbour (gs0gm0dm0di0 s303) was not recorded.*
+
+**Arms.** Three arms were fit on 11-16: `gs0gm0dm0di0` and `gs0dm0di0` (no d_i), and
+`gs0dm0` (d_i and g_m free). They are compared with the 11-08 `gs0gm0` arm (d_i free,
+g_m = 0; 2026-11-12 entry). Protocol as in the 11-01 oldrule runs:
+- **targets:** `fit_targets_integ/opt3_latemean`, ungated 10-region S prior (S prior in every loss);
+- **warm start:** WEIGHTS_REL ∪ newSbin s56, `--stage1-hold-retinal`, `de_cma_local`;
+- **fit settings:** m_pre_weight 3, window unset (~80 ms), stim×choice, seeds 7 12 34 45 89 101 303 333;
+- **time step:** dt 2.0 ms (convert with × 25/24, see [time step](model_time_step_refit.md)).
+
+Tag `stageB_hold_newSbin56_mpre3_meancell_integ_opt3_latemean_<arm>`; dirs
+`weights_run_fj_<tag>_full_mask<idx>_s<seed>`. Indices: g_i 6, g_m 7, d_i 8, d_m 9, g_s 12, d_s 13.
+
+**Eval:** own α_w/β_w stimuli, draws 12345/1/2/3, m_pre_weight 1, overall = traj + prior + `L_S`.
+Outputs: `alyx/models/stageB_hold_newSbin56_integ_opt3_latemean_<arm>_eval_ownstim.json`,
+act-prior behaviour in each run dir. Report: `alyx/models/stageB_hold_newSbin56_integ_opt3_gainvariants_report/`
+(`report.pdf`, `figs/di_gm_arms_summary.png`).
+
+| arm | mask (frozen ≈ 0) | free prior params | best seed | overall ± sd | median | no-S | traj (C / M) | S prior | `L_S` | seeds with d_s < 0.5 | best seed psych / RT R² |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `gs0gm0dm0di0` | `7-8-9-12` (g_m, d_i, d_m, g_s) | g_i, d_s | s303 (g_i 134, d_s 17.9) | **1.207** ± 0.079 | **1.299** | 1.051 | 0.455 (0.120 / 0.186) | 0.155 | 0.380 | 0/8 | 0.86 / 0.17 |
+| `gs0dm0di0` | `8-9-12` (d_i, d_m, g_s) | g_i, g_m, d_s | s89 (g_i 19, g_m ≈ 0, d_s 5.3) | 1.236 ± 0.106 | 1.411 | 1.085 | 0.503 (0.174 / 0.237) | 0.152 | 0.375 | 0/8 | 0.84 / 0.43 |
+| `gs0dm0` | `9-12` (d_m, g_s) | g_i, d_i, g_m, d_s | s89 (g_i 141, d_i 0.11, g_m 41, d_s 9.9) | 1.234 ± 0.197 | 1.641 | 1.017 | 0.361 (0.101 / 0.165) | 0.218 | 0.381 | 5/8 | 0.22 / 0.52 |
+| `gs0gm0` (11-08) | `7-9-12` (g_m, d_m, g_s) | g_i, d_i, d_s | s34 (g_i 175, d_i 10.5, d_s 30.4) | 1.424 ± 0.092 | 1.636 | 1.189 | 0.358 (0.123 / 0.153) | 0.235 | 0.629 | 6/8 | 0.79 / 0.58 |
+
+References on opt3: oldrule s7 **1.158** (no-S 0.992; d_i 3.8, g_m 0.27, d_s 35.6); best opt3 `full` s34 1.212.
+
+**Findings.**
+- **Dropping d_i does not hurt.** Without d_i, the fits do as well or better, with the best median of any opt3 arm (1.299). None beats oldrule s7 (1.158); `gs0gm0dm0di0` s303 is within one draw-sd of it.
+- **With d_i free, the search tends to lose the S prior.** In 11 of 16 seeds across the two d_i-free arms, d_s ends ≈ 0 and the S prior is 0.52–0.61, i.e. no prior effect in S. Without d_i this happens in 0 of 16. The optimizer puts the prior into C through d_i and drops d_s. Where d_i > 1, the C loss is lower, so d_i helps C, but the search then tends to miss the d_s basin.
+- **g_m adds nothing.** In `gs0dm0di0`, g_m < 0.07 in 7 of 8 seeds; the exception is s12 with 0.88. The only large g_m is `gs0dm0` s89 (41), and that seed's psychometric R² is 0.22.
+- **Behaviour (held out, check only).** Behaviour varies a lot between seeds of the same arm. Among the two best-scoring seeds, `gs0dm0di0` s89 has the better RT R² (0.43 vs 0.17 for `gs0gm0dm0di0` s303). Over all seeds, `gs0dm0di0` s12 / s45 / s333 have the best behaviour of these arms (psych 0.89–0.97, RT 0.64–0.75, incongruent RT split 0.10–0.47), but they score worse overall (1.35–1.47).
+
+**Figure 5 redrawn (11-17).**
+- **Command:** `MODEL=gs0dm0di0_s89 python scripts/paper_figs/fig5/fig5_res_standard.py` (targets opt3_latemean).
+- **Output:** `<oa>/manifold/paper_figs/fig5/res_standard_gs0dm0di0_s89/figure5_res_standard_gs0dm0di0_s89.{pdf,svg,png}`, `summary.json`, plus a model-specific `manual_overlay.svg` (panel j marks).
+- **What changed:** ΔAIC counts this fit's 18 free parameters (21 − 3 frozen). The default `MODEL=s7` and `res_standard/` are untouched.
+
+| R² | b | c stim C / M | c move C / M | d | e | f | g | i con / incon | i RT | ΔAIC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| oldrule s7 on opt3 (`res_standard/`, 11-08) | 0.71 | 0.972 / 0.925 | 0.965 / 0.994 | 0.932 | 0.944 | 0.881 | 0.965 | 0.65 / 0.95 | 0.15 | −949 |
+| `gs0dm0di0` s89 (`res_standard_gs0dm0di0_s89/`) | 0.70 | 0.963 / 0.907 | 0.952 / 0.991 | 0.929 | 0.909 | 0.897 | 0.955 | 0.61 / 0.87 | **0.43** | −958 |
+
+- **Scales:** distance scales e / f / g were refit for s89: 0.91 / 0.48 / 0.66 (s7: 0.97 / 0.46 / 0.74).
+- **Trade-off:** s89 gives up a little on b–g and the psychometric but nearly triples RT R². With three fewer free parameters its ΔAIC is slightly better (−958 vs −949).
+- **Still wrong at c = 0:** the model is about 75 ms too slow (0.49 vs 0.41 s), and incongruent % correct is 22% (data 32%). Checked 2026-12-13 (`psychometric_model_vs_data_actprior/c0_prior_label_rt_check.png` in the run dir): about 3 of the 10-point incongruent gap comes from labelling the model by its internal P sign rather than by the α = 0.2 kernel; the RT excess is a slow tail unrelated to prior-following.
+
+---
+
 ## 2026-09-17 — split window scored (150 post-stim / 80 pre-move)
 
 Topic: [revisions](modeling_details_revisions.md) 09-17. Fit at

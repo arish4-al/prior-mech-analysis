@@ -415,3 +415,7 @@ python scripts/paper_figs/fig5/fig5_plot.py
 Figures 2 and 4 still color “sensory” from `sc_duringstim_regtype` (stim and stim-early). That label is to be replaced by the standard 80 ms prior-stratum stim hits, after dropping three onset-offset confounds.
 
 Definition, the 17 FDR hits, the offset subtraction (PRNr, DCO, SIM no longer significant), and the later early-choice cut: [sensory responding areas](sensory_responding_areas.md). Shuffle overlays are in `<oa>/manifold/paper_figs/fig2/res_standard/earlystim80_prior_only_sig.png` and `earlystim80_prior_only_offset_gain.png`. As of 10-20 the category is 10 regions (the 14 minus CP, MRN, SCm, PAG). Diagnostic redraws of panel c and the left half of panel i are in `<oa>/manifold/paper_figs/fig4/res_standard/`. The full figures still use the old type table.
+
+## 2026-11-17 — Figure 5 res_standard from opt3 `gs0dm0di0` s89
+
+*Written 2026-12-13; the redraw was not journaled at the time.* `MODEL=gs0dm0di0_s89 python scripts/paper_figs/fig5/fig5_res_standard.py` draws Figure 5 from `stageB_hold_newSbin56_mpre3_meancell_integ_opt3_latemean_gs0dm0di0` s89 (g_s = d_m = d_i = 0; g_i 19, d_s 5.3) on the opt3_latemean targets. Output `fig5/res_standard_gs0dm0di0_s89/`, with its own `manual_overlay.svg`. The s7 version in `res_standard/` is unchanged and still the script default. Against s7: R² b–g slightly lower, i RT 0.43 (s7 0.15), ΔAIC −958 (s7 −949). Full table and the arm comparison: [Stage B variants](stage_b_fit_variants.md) 2026-11-17.

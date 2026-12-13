@@ -19,6 +19,9 @@
 # those basenames under res_standard). 29 × 4 shards at 6G is ~696G if
 # every shard runs at once.
 #
+# Default partition mit_preemptable with --requeue (shards resume with
+# RESTART=1 from their stream_acc). PARTITION=pi_fiete to override.
+#
 # Override: N_SHARDS=2 CLEAR_STREAM=0 MEM_SHARD=8G \
 #   bash scripts/submit_standard_fig2_orcd.sh
 
@@ -42,7 +45,7 @@ CPUS_SHARD="${CPUS_SHARD:-2}"
 CPUS_FIN="${CPUS_FIN:-2}"
 N_SHARDS="${N_SHARDS:-4}"
 TIME_SHARD="${TIME_SHARD:-12:00:00}"
-PARTITION="${PARTITION:-pi_fiete}"
+PARTITION="${PARTITION:-mit_preemptable}"  # sbatch_defaults.sh adds --requeue
 # shellcheck disable=SC1091
 source "$REPO_DIR/scripts/sbatch_defaults.sh"
 

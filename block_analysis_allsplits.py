@@ -531,6 +531,22 @@ goal3_bayes_contrast_splits = register_contrast_splits(
 for _split in GOAL3_C0_CHOICE_SPLITS:
     _register_split_window(_split, 'stimOn_times', [0, 0.15])
 
+# Choice L vs R at one |contrast|, no stratum (no stim side, prior or
+# feedback), 150 ms before firstMovement (2026-12-13, rt_by_contrast.md).
+# |contrast| is the shown side's contrast; at 0 both nominal sides pool.
+# Null: plain permutation of the choice labels inside that contrast.
+CHOICE_UNSPLIT_DURINGCHOICE_BASE = 'choice_unsplit_duringchoice'
+CHOICE_UNSPLIT_BYCONTRAST_SPLITS = [
+    contrast_split_name(CHOICE_UNSPLIT_DURINGCHOICE_BASE, c) for c in CONTRASTS
+]
+for _split in CHOICE_UNSPLIT_BYCONTRAST_SPLITS:
+    _register_split_window(_split, 'firstMovement_times', [0.15, 0])
+
+
+def is_choice_unsplit_bycontrast_split(split):
+    '''Choice L vs R at one |contrast| with no stratum (move window).'''
+    return split in CHOICE_UNSPLIT_BYCONTRAST_SPLITS
+
 
 # one = ONE(cache_dir='/om2/user/arily/int-brain-lab/ONE',
 #           base_url='https://openalyx.internationalbrainlab.org',
@@ -3802,6 +3818,18 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         trials = trials[goal3_c0_choice_mask(trials, split)]
         for pleft in [0.8, 0.2]:
             sel = trials['probabilityLeft'] == pleft
+            events.append(trials[align[split]][sel])
+            trn.append(np.arange(len(trials['choice']))[sel])
+
+    elif is_choice_unsplit_bycontrast_split(split):
+        # Choice L vs R at one |contrast|; both stim sides, priors and
+        # outcomes pooled. Choice 1 (left) is the first class.
+        cmag = np.nanmax(
+            np.c_[trials['contrastLeft'].values.astype(float),
+                  trials['contrastRight'].values.astype(float)], axis=1)
+        trials = trials[np.isclose(cmag, contrast)]
+        for choice in [1, -1]:
+            sel = trials['choice'] == choice
             events.append(trials[align[split]][sel])
             trn.append(np.arange(len(trials['choice']))[sel])
 
