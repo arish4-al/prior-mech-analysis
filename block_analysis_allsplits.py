@@ -45,6 +45,7 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 # import matplotlib.ticker as ticker
 
 import random
+import hashlib
 from random import shuffle
 from copy import deepcopy
 import time
@@ -548,6 +549,74 @@ def is_choice_unsplit_bycontrast_split(split):
     return split in CHOICE_UNSPLIT_BYCONTRAST_SPLITS
 
 
+# Act prior L vs R by contrast bin, stimOn 0-80 ms (2026-12-13,
+# standard_splits.md). Run with --standard-act-prior.
+#   act_block_duringstim80_{l,r}_{lowc,highc}: stim-side stratum; the shown
+#     side's |c| in the bin. Both bins are subsampled per insertion to
+#     min(n_low, n_high) trials on each prior side, so low and high have the
+#     same trial counts. Null: prior labels permuted within each |c|.
+#   act_block_duringstim80_zeroc: |c| = 0, both nominal sides pooled, no
+#     stratum, no subsampling. Null: plain permutation.
+# Names avoid 'stim_l' / 'stim_block' / a trailing float so no older branch
+# or contrast parser picks them up.
+ACT_PRIOR_CBINS = {'lowc': (0.0625, 0.125), 'highc': (0.25, 1.0)}
+ACT_PRIOR_CBIN_BASE = 'act_block_duringstim80'
+ACT_PRIOR_CBIN_SPLITS = [
+    f'{ACT_PRIOR_CBIN_BASE}_{side}_{b}'
+    for b in ACT_PRIOR_CBINS for side in ('l', 'r')
+]
+ACT_PRIOR_C0_SPLIT = f'{ACT_PRIOR_CBIN_BASE}_zeroc'
+ACT_PRIOR_BYCONTRAST_SPLITS = ACT_PRIOR_CBIN_SPLITS + [ACT_PRIOR_C0_SPLIT]
+for _split in ACT_PRIOR_BYCONTRAST_SPLITS:
+    _register_split_window(_split, 'stimOn_times', [0, SHORT_DURINGSTIM_WINDOW_S])
+
+
+def is_act_prior_bycontrast_split(split):
+    '''Act prior L vs R by contrast bin (or |c|=0), stimOn 0-80 ms.'''
+    return split in ACT_PRIOR_BYCONTRAST_SPLITS
+
+
+def _shown_contrast(trials):
+    '''|c| of the shown side (0 at zero contrast, either nominal side).'''
+    return np.nanmax(
+        np.c_[trials['contrastLeft'].values.astype(float),
+              trials['contrastRight'].values.astype(float)], axis=1)
+
+
+def act_prior_bycontrast_rows(trials, split, eid):
+    '''Rows and prior labels for an ``act_block_duringstim80_*`` split.
+
+    ``trials`` are the standard rows (full-session kernel, mask, true 0.5
+    dropped). Returns ``(rows, is_left_prior, cmag)``: the kept rows in
+    temporal order, the 0.8 label, and |c| (the null's sub-stratum).
+    '''
+    cmag_all = _shown_contrast(trials)
+    if split == ACT_PRIOR_C0_SPLIT:
+        rows = trials[np.isclose(cmag_all, 0.0)]
+        return rows, (rows['probabilityLeft'] == 0.8).to_numpy(), \
+            _shown_contrast(rows)
+    side, bname = split[len(ACT_PRIOR_CBIN_BASE) + 1:].split('_')
+    col = 'contrastLeft' if side == 'l' else 'contrastRight'
+    on_side = ~np.isnan(trials[col].to_numpy(dtype=float))
+    sel = {b: on_side & np.isin(np.round(cmag_all, 4), np.round(cs, 4))
+           for b, cs in ACT_PRIOR_CBINS.items()}
+    pl = trials['probabilityLeft'].to_numpy(dtype=float)
+    keep = np.zeros(len(trials), dtype=bool)
+    # Same seed for the low and high split of one insertion and stim side.
+    rng = np.random.default_rng(
+        int(hashlib.md5(f'{eid}_{side}_cbin'.encode()).hexdigest()[:8], 16))
+    for p in (0.8, 0.2):
+        idx = {b: np.flatnonzero(sel[b] & (pl == p)) for b in ACT_PRIOR_CBINS}
+        n = min(len(v) for v in idx.values())
+        for b in ACT_PRIOR_CBINS:
+            pick = np.sort(rng.choice(idx[b], size=n, replace=False))
+            if b == bname:
+                keep[pick] = True
+    rows = trials[keep]
+    return rows, (rows['probabilityLeft'] == 0.8).to_numpy(), \
+        _shown_contrast(rows)
+
+
 # one = ONE(cache_dir='/om2/user/arily/int-brain-lab/ONE',
 #           base_url='https://openalyx.internationalbrainlab.org',
 #           password='international', silent=True)  # (mode='local')
@@ -1006,6 +1075,20 @@ def _iti_pseudosession_prior_left(split, pleft, stim_side=None, choice=None):
     return _block_null_prior_left(split, ch[keep], None)
 
 
+def _iti_full_label_pos(trials):
+    '''Full-session rows the ITI labels are read from, and the session length.
+
+    Standard path only (``apply_standard_act_prior`` writes ``_full_pos``).
+    True-block ITI reads the previous kept row (``_label_pos``); act / Bayes
+    read the trial's own row. Returns ``(None, None)`` off the standard path.
+    '''
+    if '_full_pos' not in trials:
+        return None, None
+    col = '_label_pos' if '_label_pos' in trials else '_full_pos'
+    pos = trials[col].to_numpy(dtype=int)
+    return pos, int(np.asarray(trials['_n_full'])[0])
+
+
 def _apply_true_block_iti_previous_trial_label(trials):
     '''Label stimOn[t] ITI with ``probabilityLeft[t-1]``; drop trial 0.
 
@@ -1021,6 +1104,9 @@ def _apply_true_block_iti_previous_trial_label(trials):
              else np.asarray(pleft, dtype=float))
     out = trials.iloc[1:].copy()
     out['probabilityLeft'] = pleft[:-1]
+    if '_full_pos' in trials:
+        # The label comes from the previous kept row; nulls read it there.
+        out['_label_pos'] = trials['_full_pos'].to_numpy(dtype=int)[:-1]
     return out.reset_index(drop=True)
 
 
@@ -1635,20 +1721,35 @@ def apply_standard_act_prior(trials, pack):
         out['bayes_priors'] = np.asarray(
             pack['bayes_continuous'], dtype=float)[pos]
         out['_bayes_binary'] = np.asarray(pack['bayes_binary'], dtype=float)[pos]
+    # Row in the full session and its length: ITI nulls draw labels on the
+    # full session, then keep these rows (same thinning as the real labels).
+    out['_full_pos'] = pos.astype(int)
+    out['_n_full'] = int(len(pack['index']))
     keep = ~np.isclose(out['true_priors'].to_numpy(dtype=float), 0.5)
     return out.loc[keep]
 
 
-def _null_labels(split, ntr, dx, choices=None):
+def _null_labels(split, ntr, dx, choices=None, strata=None,
+                 iti_pos=None, n_full=None):
     '''One boolean trial label vector for a null draw.
 
     ``choices``: choice (±1) in temporal trial order (same as sorted dx[:,1]).
     Used for stim_block nulls (shuffle stim-side labels within choice class).
 
+    ``strata``: optional stratum id per trial in temporal order; labels are
+    permuted within each stratum (e.g. |c| for the contrast-bin prior splits).
+
     ``*block_only*`` uses ``generate_pseudo_blocks`` (0.8/0.2 runs), including
     the standard pipeline's ``act_block_only``. Every other split permutes
     the observed labels.
+
+    ``iti_pos`` / ``n_full`` (standard path): the pseudo blocks span the full
+    session and are read at the kept rows, in temporal order, so mask gaps
+    shorten the null's runs as they do the real labels'.
     '''
+    if 'block_only' in split and iti_pos is not None:
+        pb = np.asarray(generate_pseudo_blocks(int(n_full), first5050=0))
+        return np.isclose(pb[np.asarray(iti_pos, dtype=int)], 0.8)
     if 'block_only' in split:
         if _is_true_block_iti_split(split):
             # Observed labels are pLeft[t-1] on ntr trials (first dropped).
@@ -1662,6 +1763,14 @@ def _null_labels(split, ntr, dx, choices=None):
         tr_c2 = np.array(tr_c, copy=True)
         y_ = np.asarray(choices)
         for cc in [y_ == 1, y_ != 1]:
+            r = tr_c[cc]
+            tr_c2[cc] = np.array(random.sample(list(r), len(r)))
+        return tr_c2 == 1
+    if strata is not None:
+        tr_c2 = np.array(tr_c, copy=True)
+        strata = np.asarray(strata)
+        for g in np.unique(strata):
+            cc = strata == g
             r = tr_c[cc]
             tr_c2[cc] = np.array(random.sample(list(r), len(r)))
         return tr_c2 == 1
@@ -1706,7 +1815,8 @@ def _region_perm_metrics(m0, m1, v0, v1, b, half1, half2, ys, reg_mask):
 
 
 def _compute_control_D(b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
-                       null_batch_size=NULL_BATCH_SIZE, choices=None):
+                       null_batch_size=NULL_BATCH_SIZE, choices=None,
+                       strata=None, iti_pos=None, n_full=None):
     '''
     Batched null loop: one full-tensor mean/var per null, then regional metrics.
     Matches original loop order (perm outer, region inner) without materialising
@@ -1745,7 +1855,8 @@ def _compute_control_D(b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
     for batch_start in range(0, nrand, null_batch_size):
         batch_end = min(batch_start + null_batch_size, nrand)
         for _ in range(batch_start, batch_end):
-            ys = _null_labels(split, ntr, dx, choices=choices)
+            ys = _null_labels(split, ntr, dx, choices=choices, strata=strata,
+                              iti_pos=iti_pos, n_full=n_full)
             label_perms.append(ys)
             _append_perm(
                 b[ys].mean(axis=0), b[~ys].mean(axis=0),
@@ -2898,10 +3009,23 @@ def _compute_control_D_actkernel_block(
         n_pseudo = _iti_pseudosession_n_trials(split, trials, len_factor)
     else:
         n_pseudo = len(trials)
+    # Standard ITI: a pseudo-session as long as the real one, prior on all of
+    # it, then read at the real kept rows (mask + 0.5 drop), not a contiguous
+    # window of n_elig trials.
+    iti_pos_e = None
+    if mode == 'unconstrained' and standard_act_prior:
+        iti_pos, n_full = _iti_full_label_pos(trials)
+        if iti_pos is None:
+            raise RuntimeError(
+                f'standard ITI pseudo-session [{split}]: no full-session rows')
+        iti_pos_e = iti_pos[elig_idx]
+        n_pseudo = n_full
     fit_mode = fit.get('mode') if fit is not None else 'none'
     fit_params = (np.asarray(fit['params'], dtype=float) if fit is not None
                   else np.array([]))
-    if mode == 'unconstrained':
+    if mode == 'unconstrained' and iti_pos_e is not None:
+        stream_tag = 'unstratified ITI, full session then real kept rows'
+    elif mode == 'unconstrained':
         stream_tag = 'unstratified ITI'
     elif mode == 'strat' and standard_act_prior:
         stream_tag = 'full-session kernel, then drop 0.5'
@@ -2968,7 +3092,15 @@ def _compute_control_D_actkernel_block(
         gen_at_factor += n_gen
 
         for i in range(n_rows):
-            if mode == 'unconstrained':
+            if mode == 'unconstrained' and iti_pos_e is not None:
+                if _is_true_block_iti_split(split):
+                    full_l = np.isclose(pleft_mat[i], 0.8)
+                else:
+                    full_l = _block_null_prior_left(
+                        split, None if ch_mat is None else ch_mat[i],
+                        None if side_mat is None else side_mat[i])
+                ys = np.asarray(full_l, dtype=bool)[iti_pos_e]
+            elif mode == 'unconstrained':
                 ch_i = None if ch_mat is None else ch_mat[i]
                 prior_l = _iti_pseudosession_prior_left(
                     split, pleft_mat[i],
@@ -3695,6 +3827,10 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
     # ITI true-block unconstrained uses the same block path (no stratum).
     ak_mode = _resolve_actkernel_null_mode(
         actkernel_choice_null, actkernel_null_mode)
+    if is_act_prior_bycontrast_split(split) and (
+            ak_mode is not None or session_shuffle_null):
+        # Harris / AK paths would skip the contrast bins and count matching.
+        raise ValueError(f'{split}: plain within-|c| shuffle only')
     if ak_mode is not None and (
             is_act_block_prior_split(split)
             or (_is_true_block_iti_split(split)
@@ -3744,6 +3880,7 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
             contrast = None
 
     events = []
+    null_strata_by_row = None  # per-row null sub-stratum (contrast bins)
     trn = []
     if contrast is not None and split == f'stim_{contrast}':
         for side in ['Left', 'Right']:
@@ -3856,6 +3993,17 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         else:
             print('what is the split?', split)
             return
+
+    elif is_act_prior_bycontrast_split(split):
+        # Act prior L vs R by contrast bin / |c|=0, 0-80 ms (standard rows).
+        if not standard_act_prior:
+            raise ValueError(f'{split} runs only with --standard-act-prior')
+        trials, is_l, cmag_rows = act_prior_bycontrast_rows(trials, split, eid)
+        for lab in (True, False):
+            sel = is_l == lab
+            events.append(trials[align[split]][sel])
+            trn.append(np.arange(len(trials))[sel])
+        null_strata_by_row = cmag_rows
 
     elif is_goal3_c0_choice_split(split):
         # Revised Goal 3: block L vs R at 0% contrast, within a fixed choice.
@@ -4157,10 +4305,22 @@ def get_d_vars(split, pid, mapping='Beryl', lowcontrast=False,
         # Temporal-order choices for stim_block within-choice null shuffle.
         order = np.argsort(dx[:, 1])
         choices_ord = trials['choice'].to_numpy()[dx[order, 1].astype(int)]
+        strata_ord = None
+        if null_strata_by_row is not None:
+            strata_ord = np.round(
+                np.asarray(null_strata_by_row)[dx[order, 1].astype(int)], 4)
+        iti_pos_ord, n_full = None, None
+        if 'block_only' in split and standard_act_prior:
+            iti_pos, n_full = _iti_full_label_pos(trials)
+            if iti_pos is None:
+                raise RuntimeError(
+                    f'standard ITI null [{split}]: no full-session rows')
+            iti_pos_ord = iti_pos[dx[order, 1].astype(int)]
         D = _compute_control_D(
             b, bins, acs, acs1, dx, half1, half2, ntr, nrand, split,
             null_batch_size=null_batch_size,
             choices=choices_ord if 'stim_block' in split else None,
+            strata=strata_ord, iti_pos=iti_pos_ord, n_full=n_full,
         )
         if excl_info is not None:
             D = dict(D)
@@ -6473,7 +6633,7 @@ def d_var_stacked_multi(splits, min_reg=min_reg, uperms_=False):
         # Calculate amplitude for controls
         amp_controls = [np.max(c) - np.min(c) for c in control_curves]
         # Calculate p-value
-        p_euc = np.mean(np.array(amp_controls) >= amp_real)
+        p_euc = (1 + np.sum(np.array(amp_controls) >= amp_real)) / (1 + len(amp_controls))
         # Latency: where does the real curve cross 0.7*max?
         d_euc = sum_real_curve - np.min(sum_real_curve)
         amp_euc = np.max(d_euc)
