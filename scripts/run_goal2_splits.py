@@ -230,6 +230,9 @@ PRESETS = {
     'choice_duringstim': CHOICE_DURINGSTIM,
     'choice_duringstim_act': CHOICE_DURINGSTIM_ACT,
     # Default session-null preset: act only (8 splits)
+    # Choice L vs R at each |contrast|, no stratum, 150 ms before movement.
+    # Run with --standard-act-prior (standard rows); plain choice shuffle.
+    'choice_unsplit_bycontrast': list(ba.CHOICE_UNSPLIT_BYCONTRAST_SPLITS),
     'choice_lr_session_null_all': (
         CHOICE_DURINGCHOICE_ACT + CHOICE_DURINGSTIM_ACT
     ),
