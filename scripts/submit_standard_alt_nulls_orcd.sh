@@ -61,8 +61,9 @@
 # Defaults: choice 4 shards (sticky 12G, Harris 6G), f1/f2 prior sticky
 # 8 shards × 12G (Harris 4 × 8G), stim-stratum prior
 # 4 shards (sticky 12G, Harris 8G), no-stratum prior 12×16G, intertrial
-# prior 40×24G, 8 h, with a 64G finalize (the 16G shuffle finalize was
-# OOM-killed 2026-11-13; 12 Harris shards missed 5 h in August; 2026-12-13
+# prior 40 shards × 8G (Harris 24G, not re-measured), 8 h, 24G finalize
+# (largest insertion ~5 GB at 2000 draws; finalize holds ~16 GB of null
+# curves, and the 16G shuffle finalize was OOM-killed 2026-11-13; 12 Harris shards missed 5 h in August; 2026-12-13
 # timing ~3.3 s per unit, 17-18 insertions per shard). nrand=2000.
 # CLEAR_STREAM=1 clears only that arm's suffix under res_standard.
 
@@ -327,13 +328,13 @@ if [[ "$ARM" == "harris_prior_f12" ]]; then
   submit_arm standard_prior_harris_f12 harris 4 8G 12:00:00 stdhf
 fi
 if [[ "$ARM" == "sticky_prior_iti" ]]; then
-  submit_arm iti_act sticky 40 24G 8:00:00 stdssi "${MEM_FIN_ITI:-64G}"
+  submit_arm iti_act sticky 40 8G 8:00:00 stdssi "${MEM_FIN_ITI:-24G}"
 fi
 if [[ "$ARM" == "pseudo_prior_iti_bayes" ]]; then
-  submit_arm iti_bayes pseudo 40 24G 8:00:00 stdpib "${MEM_FIN_ITI:-64G}"
+  submit_arm iti_bayes pseudo 40 8G 8:00:00 stdpib "${MEM_FIN_ITI:-24G}"
 fi
 if [[ "$ARM" == "harris_prior_iti" ]]; then
-  submit_arm iti_act harris 40 24G 8:00:00 stdhi "${MEM_FIN_ITI:-64G}"
+  submit_arm iti_act harris 40 24G 8:00:00 stdhi "${MEM_FIN_ITI:-24G}"
 fi
 
 echo "Done (standard alternative nulls). Monitor: squeue -u \$USER"

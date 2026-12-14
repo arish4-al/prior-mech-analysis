@@ -44,12 +44,15 @@ if [[ "$DEBIAS_EUC" == "1" ]]; then SFX="_debias"; fi
 # 2026-12-13 timing (full-session nulls, nrand=2000): ~3.3 s per unit on the
 # laptop, 63.9k units over 696 insertions (~92 per insertion). 40 shards is
 # 17-18 insertions, ~3 h each at 2x laptop time, inside an 8 h limit.
-# Finalize at 64G: the 11-13 block_only finalize was OOM-killed at 16G.
+# Memory (12-13): largest insertion (459 units) peaks ~5 GB at 2000 draws,
+# so 8G shards. Finalize holds every insertion's null curves, ~16 GB per
+# intertrial split (3.4k insertion-region pairs), so 24G (16G was OOM-killed
+# on 11-13).
 case "$PRESET" in
   iti_*)
     N_SHARDS="${N_SHARDS:-40}"
-    MEM_SHARD="${MEM_SHARD:-16G}"
-    MEM_FIN="${MEM_FIN:-64G}"
+    MEM_SHARD="${MEM_SHARD:-8G}"
+    MEM_FIN="${MEM_FIN:-24G}"
     TIME_SHARD="${TIME_SHARD:-8:00:00}"
     ;;
 esac
