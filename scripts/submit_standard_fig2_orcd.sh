@@ -41,12 +41,16 @@ SFX=""
 if [[ "$DEBIAS_EUC" == "1" ]]; then SFX="_debias"; fi
 # ITI presets (iti_act, iti_true, iti_standard): one shard file is ~1.4G and
 # 58 insertions per shard missed 5 h in August (slowest ~8 min/insertion).
-# 24 shards is 29 insertions each, about 4 h at that rate, inside 12 h.
+# 2026-12-13 timing (full-session nulls, nrand=2000): ~3.3 s per unit on the
+# laptop, 63.9k units over 696 insertions (~92 per insertion). 40 shards is
+# 17-18 insertions, ~3 h each at 2x laptop time, inside an 8 h limit.
+# Finalize at 64G: the 11-13 block_only finalize was OOM-killed at 16G.
 case "$PRESET" in
   iti_*)
-    N_SHARDS="${N_SHARDS:-24}"
+    N_SHARDS="${N_SHARDS:-40}"
     MEM_SHARD="${MEM_SHARD:-16G}"
-    MEM_FIN="${MEM_FIN:-16G}"
+    MEM_FIN="${MEM_FIN:-64G}"
+    TIME_SHARD="${TIME_SHARD:-8:00:00}"
     ;;
 esac
 MEM_SHARD="${MEM_SHARD:-6G}"

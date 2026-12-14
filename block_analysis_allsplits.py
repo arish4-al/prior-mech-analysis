@@ -3009,11 +3009,13 @@ def _compute_control_D_actkernel_block(
         n_pseudo = _iti_pseudosession_n_trials(split, trials, len_factor)
     else:
         n_pseudo = len(trials)
-    # Standard ITI: a pseudo-session as long as the real one, prior on all of
-    # it, then read at the real kept rows (mask + 0.5 drop), not a contiguous
-    # window of n_elig trials.
+    # Standard ITI (``unconstrained`` and the sticky ``strat`` arm): a
+    # pseudo-session as long as the real one, prior on all of it, then read
+    # at the real kept rows (mask + 0.5 drop), not a contiguous window of
+    # n_elig trials.
     iti_pos_e = None
-    if mode == 'unconstrained' and standard_act_prior:
+    if (mode in ('unconstrained', 'strat') and standard_act_prior
+            and _is_iti_prior_only_split(split)):
         iti_pos, n_full = _iti_full_label_pos(trials)
         if iti_pos is None:
             raise RuntimeError(
@@ -3023,7 +3025,7 @@ def _compute_control_D_actkernel_block(
     fit_mode = fit.get('mode') if fit is not None else 'none'
     fit_params = (np.asarray(fit['params'], dtype=float) if fit is not None
                   else np.array([]))
-    if mode == 'unconstrained' and iti_pos_e is not None:
+    if iti_pos_e is not None:
         stream_tag = 'unstratified ITI, full session then real kept rows'
     elif mode == 'unconstrained':
         stream_tag = 'unstratified ITI'
@@ -3092,7 +3094,7 @@ def _compute_control_D_actkernel_block(
         gen_at_factor += n_gen
 
         for i in range(n_rows):
-            if mode == 'unconstrained' and iti_pos_e is not None:
+            if iti_pos_e is not None:
                 if _is_true_block_iti_split(split):
                     full_l = np.isclose(pleft_mat[i], 0.8)
                 else:
@@ -3144,7 +3146,8 @@ def _compute_control_D_actkernel_block(
         if (mode == 'strat' and n_done < nrand
                 and gen_at_factor > nrand * 20):
             new_factor = min(len_factor * 2.0, max_factor)
-            if new_factor > len_factor + 1e-12:
+            # Full-length ITI draws are pinned to the session length.
+            if iti_pos_e is None and new_factor > len_factor + 1e-12:
                 print(f'WARNING: actkernel-block strat [{split}]: only '
                       f'{n_done}/{nrand} after {gen_at_factor} draws at '
                       f'factor={len_factor:g}; raising → {new_factor:g}')
